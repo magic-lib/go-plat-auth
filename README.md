@@ -35,6 +35,26 @@ make casdoor-image PLATFORM=linux/arm64 TAG=dev      # 本机 M 系列芯片运�
 
 首次构建约 5 分钟（下载 Node 与 Go 依赖），之后有缓存很快；镜像约 180MB。推送到镜像仓库后在服务器上运行。
 
+不用 Makefile 也可以在任何 Docker 23+ 环境中直接构建（Dockerfile 使用 BuildKit 语法；需要能访问 Docker Hub、npm 和 Go 模块代理）：
+
+```bash
+docker build --target STANDARD --build-arg VERSION=v1.0.2026122001 -t <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122001 casdoor
+docker push <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122001
+```
+
+`--target STANDARD` 只含 Casdoor；`ALLINONE` 内置数据库，仅供演示。不传 `VERSION` 时版本号显示为 `dev`。
+
+**GitLab 自动构建**：仓库根目录的 `.gitlab-ci.yml` 与 credit-server 的结构一致（runner 挂载宿主机 Docker，推送到 GitLab 镜像仓库）：
+
+| 触发 | 镜像 |
+|---|---|
+| 打 tag（如 `v1.0.2026122001`） | `$CI_REGISTRY_IMAGE/casdoor:<tag>`，版本号为 tag 名 |
+| `dev` 分支 | `localhost:5000/<项目路径>/casdoor:dev`（`dev-runner`） |
+| 其他分支 | `$CI_REGISTRY_IMAGE/casdoor:<分支名>`，版本号为提交短哈希 |
+
+分支只在 `casdoor/` 或 `.gitlab-ci.yml` 有改动时构建，只改 `sdk/`、`docs/` 不触发；打 tag 总是构建。
+仓库需要在公司 GitLab 上（或从 GitHub 镜像同步过去）才会运行流水线，不需要额外配置 CI 变量。
+
 ### 2. 准备数据库
 
 Casdoor 需要一个独立的 MySQL 库（默认库名 `casdoor`）。首次启动加 `--createDatabase=true` 会自动建库建表；

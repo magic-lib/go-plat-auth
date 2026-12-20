@@ -1,0 +1,51 @@
+# Casdoor 镜像自动构建，结构与 credit-server 的 .gitlab-ci.yml 一致。
+# 镜像构建自 casdoor/Dockerfile 的 STANDARD 阶段，推送到 $CI_REGISTRY_IMAGE/casdoor:<tag 或分支名>。
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+      variables:
+        DOCKER_IMAGE_NAME: $CI_REGISTRY_IMAGE/casdoor:$CI_COMMIT_TAG
+        CASDOOR_VERSION: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == "dev"
+      variables:
+        GITLAB_RUNNER_TAG: "dev-runner"
+        DOCKER_IMAGE_NAME: "localhost:5000/${CI_PROJECT_PATH,,}/casdoor:$CI_COMMIT_BRANCH"
+    - if: $CI_COMMIT_BRANCH
+      variables:
+        DOCKER_IMAGE_NAME: $CI_REGISTRY_IMAGE/casdoor:$CI_COMMIT_BRANCH
+variables:
+  GITLAB_RUNNER_TAG: "default-runner"
+  DOCKER_IMAGE_NAME: $CI_REGISTRY_IMAGE/casdoor:$CI_COMMIT_REF_NAME
+  # 写入 Casdoor 版本号（util.Version）；打 tag 时为 tag 名，分支构建为提交短哈希
+  CASDOOR_VERSION: $CI_COMMIT_SHORT_SHA
+
+stages:
+  - build
+
+# runner 把宿主机 /var/run/docker.sock 挂进任务容器，docker 命令直接用宿主机的 Docker（BuildKit 默认开启），
+# 层缓存留在宿主机上，跨流水线复用；不起 docker:dind。
+build-casdoor:
+  stage: build
+  image: docker:29-cli
+  tags:
+    - ${GITLAB_RUNNER_TAG}
+  # 同一分支的构建排队执行：共用宿主机 Docker 时，并发构建会互相覆盖同名的本地镜像 tag
+  resource_group: build-casdoor-$CI_COMMIT_REF_SLUG
+  rules:
+    # 打 tag 总是构建
+    - if: $CI_COMMIT_TAG
+    # 分支只在 Casdoor 源码或本文件有改动时构建；只改 sdk/、docs/ 不构建镜像
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        - casdoor/**/*
+        - .gitlab-ci.yml
+    - when: never
+  before_script:
+    - echo "项目名称：$CI_PROJECT_NAME"
+    - echo "镜像：$DOCKER_IMAGE_NAME"
+    - echo "Casdoor 版本：$CASDOOR_VERSION"
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    # 构建上下文是 casdoor/ 目录；STANDARD 只含 Casdoor 本身（ALLINONE 内置数据库，仅供演示）
+    - docker build --pull --target STANDARD --build-arg VERSION="${CASDOOR_VERSION}" -t "$DOCKER_IMAGE_NAME" -f casdoor/Dockerfile casdoor
+    - docker push "$DOCKER_IMAGE_NAME"
