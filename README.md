@@ -428,6 +428,32 @@ menu.Filter(menuEnf, []enforcer.Subject{
 
 组织或名称为空、带 `/`、首尾有空格时返回 `enforcer.ErrInvalidSubject`。`menu.Options.Action` 默认是 `view`，与权限页「查看」一致，一般不用改。
 
+**多个角色怎么传**：每个角色一个 `Subject`，放进同一个切片。角色名通常存在本服务的数据库里，转换一下即可：
+
+```go
+func roleSubjects(org string, roleNames []string) []enforcer.Subject {
+	subjects := make([]enforcer.Subject, 0, len(roleNames))
+	for _, name := range roleNames { // 只放角色名，例如 credit_auditor，不含组织
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name, Kind: enforcer.KindRole})
+	}
+	return subjects
+}
+
+res, err := menu.Filter(menuEnf, roleSubjects("zamloan", user.Roles), tree, menu.Options{}) // 菜单
+ok, err := enf.EnforceAny(roleSubjects("zamloan", user.Roles), r.URL.Path, r.Method)       // 接口
+```
+
+| 情况 | 结果 |
+|---|---|
+| 任一角色能看 | 可见，各角色的菜单合并 |
+| 某个角色拒绝了某个菜单 | 只对这个角色生效，其他角色允许的照样可见 |
+| 切片为空 | 什么都看不到 |
+| 某个角色名不合法（空、带 `/`、首尾空格） | 整个调用返回 `enforcer.ErrInvalidSubject` |
+| 角色在 Casdoor 里不存在 | 不报错，这个角色没有任何权限 |
+
+只有角色由本服务自己管理（第 7 节的做法 B）时才需要传多个角色。用户已经在 Casdoor 里分配了角色（做法 A）时，
+**只传用户本人一个 `Subject`**，他属于哪些角色、子角色由 SDK 自动算进去。
+
 #### 示例：不同角色看到不同的菜单
 
 **第 1 步：业务系统维护完整的菜单树**，每个节点一个唯一编码：
@@ -499,6 +525,30 @@ func MyMenus(w http.ResponseWriter, r *http.Request) {
 - **菜单隐藏不等于安全**：菜单只决定看不看得见，后端接口仍要用接口域（如 `credit`）的权限鉴权，否则绕过页面直接调接口照样能操作。
   所以每个角色一般配两套权限：菜单编码一套，对应的接口路径一套。
 - 改了角色的菜单权限后，部署了变更通知中转一般 30 秒内生效，最长 60 秒；前端要重新调用「我的菜单」（刷新页面或重新登录）才能看到新菜单。
+
+### 9. 性能：判定不远程查询
+
+SDK 判定时**不访问 Casdoor**，每个请求、每个人的判定都在本服务内存里完成。远程调用只有三种：
+
+| 什么时候 | 做什么 | 频率 |
+|---|---|---|
+| 服务启动 | `Load` 拉一次本组织、本域的全部规则（所有角色权限和成员关系），加载到内存里的 casbin | 一次 |
+| 定期核对 | 带上当前版本号问一次 Casdoor；没变化时只返回 `notModified`，不传规则 | 默认每 60 秒一次，整个服务一个定时器，与用户数无关 |
+| 收到变更通知 | Casdoor 改了权限 → Webhook → Redis → 本服务立即重新拉取 | 只在管理员改配置时 |
+
+每个请求在本地做的事：
+
+- 登录校验：用配置的 Casdoor 证书在本地验 JWT 签名，不调 Casdoor；
+- 接口鉴权、菜单过滤：在内存里的 casbin 上判定。菜单过滤是每个节点、每个主体各判定一次，几百个节点也只要几毫秒。
+
+所以 1 个人和 1 万个人访问，Casdoor 的压力一样。需要注意：
+
+- **改权限有延迟**：部署了变更通知一般 30 秒内生效，没部署最长 60 秒；可以用 `enforcer.Config.RefreshInterval` 调短核对间隔。
+- **Casdoor 不可用时**：已加载的规则继续使用，判定不受影响，只是新的权限改动暂不生效；拉取失败不会清掉旧规则。
+  但**服务启动时必须成功 `Load` 一次**，否则判定返回 `enforcer.ErrNotLoaded`。
+- **重新加载**：先用新规则建好一个新的 casbin，再整体替换旧的；替换前的判定用旧规则，不会读到一半新一半旧的规则。
+- **内存**：规则条数大约是「权限 × 资源 × 动作 × 域」加上成员关系条数。几千个用户、几百个菜单是几万条短字符串，几 MB 内存；
+  规则多到几十万条时重新加载会变慢，但只在规则有变化时发生。
 
 ## 三、管理端配置（Casdoor 界面）
 
