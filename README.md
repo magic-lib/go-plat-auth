@@ -18,6 +18,7 @@
 |---|---|
 | `casdoor/` | Casdoor 源码（git subtree 导入，独立 go.mod），负责统一登录、用户与角色权限管理界面，构建为独立镜像。新增了策略导出接口，改动见 `docs/casdoor-changes.md` |
 | `sdk/` | Go SDK（独立 go.mod，`github.com/magic-lib/go-plat-auth/sdk`）：JWT 校验、策略加载与本地判定、HTTP 中间件、权限变更通知，详见 `sdk/README.md` |
+| `deploy/init_data.json` | Casdoor 启动时自动初始化的组织、导航栏项和通用模型 |
 | `deploy/p0/` | 本机验证用的 docker compose（Casdoor + MySQL） |
 | `docs/` | 开发方案、P0 验证结论、对 Casdoor 的改动记录 |
 
@@ -331,14 +332,32 @@ func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj,
 | 岗位 / 角色 | 角色 |
 | 能访问哪些接口 | 权限：角色 + 域 + 资源（接口路径）+ 动作（HTTP 方法） |
 
-### 1. 组织（一次性）
+### 1. 组织与模型（启动时自动初始化）
 
-「用户管理 → 组织 → 添加」，例如 `zamloan`。
-菜单「商业」「大语言模型 AI」用不到，可在组织编辑页的「导航栏项」中取消勾选；「用户导航栏项」控制普通用户看到的菜单。
+`deploy/init_data.json` 在 Casdoor 每次启动时自动写入数据库（compose 里配置了 `initDataFile` 和 `initDataMerge: "true"`）：
 
-### 2. 模型（一次性）
+- 组织 `zamloan`，以及 `built-in`、`zamloan` 的导航栏项（已去掉「商业」「大语言模型 AI」）；
+- `zamloan` 组织下的 3 个通用模型，配权限时在「模型」下拉里直接选。
 
-「Casbin 权限管理 → 模型 → 添加」，组织选 `zamloan`，名称 `rbac-dom`，模型文本：
+合并模式：数据库里没有的就创建；已有的只覆盖文件里写到的字段（组织只改导航栏项，模型只改模型文本），用户、角色、权限等其他数据不动。
+**以文件为准**：在界面上改了这些模型或导航栏项，下次重启会被文件覆盖，要改请改文件。新增组织时，在文件里加一段组织和同样的模型。
+
+### 2. 选哪个模型
+
+三个模型的请求格式相同（`用户, 域, 资源, 动作`），SDK 和策略导出都能用，区别只在资源和动作怎么匹配。都是拒绝优先。
+
+| 模型 | 用途 | 资源写法 | 动作写法 |
+|---|---|---|---|
+| `rbac-dom` | 接口鉴权（常用） | 路径，支持 `/api/credit/*`（多级）、`/api/order/:id`（一级） | HTTP 方法大写，`*` 表示所有 |
+| `rbac-dom-code` | 菜单、按钮权限码 | 权限码完全相同才匹配，如 `menu:credit:list`；`*` 表示所有 | 如 `view`、`click`，`*` 表示所有 |
+| `rbac-dom-regex` | 规则复杂的接口 | 正则，如 `^/api/(credit\|order)/[0-9]+$` | 正则，如 `^(GET\|POST)$` |
+
+注意：
+- **权限码不要用 `rbac-dom`**：它把 `:xxx` 当路径参数，`menu:credit:list` 会同时放行 `menu:order:list`。权限码用 `rbac-dom-code`。
+- 同一个域里的权限只能用同一个模型，否则策略导出会报错。接口和权限码要分开时，用两个域，例如 `credit`（接口）和 `credit-menu`（权限码），SDK 分别创建两个 enforcer。
+- Casbin 自带的 ACL、不带域的 RBAC、ABAC 等模型请求格式不同，SDK 用不了，所以没有放进来。
+
+`rbac-dom` 的模型文本（另外两个只有最后一行 `[matchers]` 不同，见 `deploy/init_data.json`）：
 
 ```ini
 [request_definition]
@@ -358,7 +377,7 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 ```
 
 含义：用户通过角色获得某个域（系统）内的权限；资源支持 `/api/credit/*`、`/api/order/:id` 通配；动作填 `*` 表示所有方法；
-有拒绝规则时拒绝优先。所有系统共用这一个模型。
+有拒绝规则时拒绝优先。各系统按域区分，共用同一个模型。
 
 ### 3. 应用（每个业务系统一个）
 
@@ -382,16 +401,21 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 
 「Casbin 权限管理 → 权限 → 添加」，组织选 `zamloan`：
 
-| 字段 | 填法 | 示例 |
+| 界面字段 | 填法 | 示例 |
 |---|---|---|
-| 模型 | `rbac-dom` | |
-| 域 | 系统编码，与 SDK 的 Domain 一致 | `credit` |
-| 角色 | 授权给哪些角色（也可以直接选用户，但建议都走角色） | `credit_auditor` |
-| 资源类型 | `Custom` | |
-| 资源 | 接口路径，支持通配 | `/api/credit/*` |
-| 动作 | HTTP 方法，`*` 为全部 | `GET` |
+| 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
+| 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
+| 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
+| 资源类型 | **必须选「自定义」** | 自定义 |
+| 资源 | 输入后按回车，可填多个 | `/api/credit/*` |
+| 动作 | 手动输入后按回车，可填多个；HTTP 方法要**大写** | `GET` |
 | 效果 | 允许 / 拒绝 | 允许 |
-| 已启用 | 勾选（未启用的权限不会导出） | |
+| 已启用 | 打开（未启用的权限不会导出） | |
+
+- 资源类型不要选「API」：它的下拉里是 Casdoor 自己的接口（如 `/api/get-users`），不是业务系统的接口。
+- 动作不要选下拉里的「读 / 写 / 管理」：那是 Casdoor 的预设动作，和请求的 HTTP 方法对不上。
+- `rbac-dom` 的路径写法：`/api/credit/list` 只匹配这一个；`/api/credit/*` 匹配其下任意多级，但不匹配 `/api/credit` 本身；`/api/order/:id` 只匹配一级。区分大小写，不含域名和 `?` 后的参数。
+- 编辑页隐藏了用不到的字段（包含群组、适配器、申请者、审批者、审批时间、状态），见 `docs/casdoor-changes.md`。
 
 一个权限可以有多个资源和动作；同一个系统的权限都填同一个域。保存后，用 SDK 的系统一般 30 秒内生效（部署了中转），最长 60 秒。
 

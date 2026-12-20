@@ -8,7 +8,7 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置}
     ports:
-      - "127.0.0.1:13306:3306"
+      - "127.0.0.1:${MYSQL_PORT:-13306}:3306"
     volumes:
       - db-data:/var/lib/mysql
     healthcheck:
@@ -31,8 +31,13 @@ services:
       dbName: casdoor
       initAdminPassword: ${CASDOOR_ADMIN_PASSWORD:?请在 .env 中设置}
       runmode: prod
+      # 启动时按 deploy/init_data.json 初始化通用模型和菜单设置；合并模式：没有的创建，已有的只覆盖文件里写到的字段
+      initDataFile: /conf/init_data.json
+      initDataMerge: "true"
+    volumes:
+      - ../init_data.json:/conf/init_data.json:ro
     ports:
-      - "127.0.0.1:18000:8000"
+      - "127.0.0.1:${CASDOOR_PORT:-18000}:8000"
 
 volumes:
   db-data:
