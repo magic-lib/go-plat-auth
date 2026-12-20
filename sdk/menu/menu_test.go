@@ -35,7 +35,7 @@ func newEnforcer(t *testing.T) *enforcer.Enforcer {
 	t.Helper()
 	const dom = "credit-menu"
 	rule := func(role, code, eft string) []string {
-		return []string{"zamloan/" + role, dom, code, "view", eft, "zamloan/p-" + role}
+		return []string{"role:zamloan/" + role, dom, code, "view", eft, "zamloan/p-" + role}
 	}
 	p := &client.PermissionPolicies{
 		ModelText: codeModel,
@@ -47,9 +47,9 @@ func newEnforcer(t *testing.T) *enforcer.Enforcer {
 			rule("sys_admin", "menu:sys:user:add", "allow"),
 		},
 		GroupingPolicies: [][]string{
-			{"zamloan/alice", "zamloan/auditor", dom},
-			{"zamloan/leader", "zamloan/auditor", dom},
-			{"zamloan/bob", "zamloan/order_viewer", dom},
+			{"zamloan/alice", "role:zamloan/auditor", dom},
+			{"role:zamloan/leader", "role:zamloan/auditor", dom},
+			{"zamloan/bob", "role:zamloan/order_viewer", dom},
 		},
 		Version: "v1",
 	}
@@ -101,6 +101,10 @@ func shape(items []*Item) []any {
 
 func sub(name string) enforcer.Subject { return enforcer.Subject{Organization: "zamloan", Name: name} }
 
+func role(name string) enforcer.Subject {
+	return enforcer.Subject{Organization: "zamloan", Name: name, Kind: enforcer.KindRole}
+}
+
 func TestFilter(t *testing.T) {
 	e := newEnforcer(t)
 	cases := []struct {
@@ -117,7 +121,7 @@ func TestFilter(t *testing.T) {
 		},
 		{
 			name:      "子角色继承的拒绝优先于自身的允许",
-			subjects:  []enforcer.Subject{sub("leader")},
+			subjects:  []enforcer.Subject{role("leader")},
 			wantTree:  []any{[]any{"menu:credit", []any{"menu:credit:list", "btn:credit:approve"}}},
 			wantCodes: []string{"menu:credit", "menu:credit:list", "btn:credit:approve"},
 		},
@@ -129,13 +133,13 @@ func TestFilter(t *testing.T) {
 		},
 		{
 			name:      "多级容器，按角色查询",
-			subjects:  []enforcer.Subject{sub("sys_admin")},
+			subjects:  []enforcer.Subject{role("sys_admin")},
 			wantTree:  []any{[]any{"menu:sys(容器)", []any{[]any{"menu:sys:user(容器)", []any{"menu:sys:user:add"}}}}},
 			wantCodes: []string{"menu:sys:user:add"},
 		},
 		{
 			name:     "多个主体取并集",
-			subjects: []enforcer.Subject{sub("alice"), sub("order_viewer")},
+			subjects: []enforcer.Subject{sub("alice"), role("order_viewer")},
 			wantTree: []any{
 				[]any{"menu:credit", []any{"menu:credit:list", "btn:credit:approve"}},
 				[]any{"menu:order(容器)", []any{"menu:order:list"}},

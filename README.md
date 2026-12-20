@@ -258,7 +258,7 @@ mux.Handle("/casdoor/webhook", relay) // 这个路径不要挂鉴权中间件，
 |---|---|---|
 | Casdoor 里维护 | 用户、角色成员、角色权限 | 只有角色和角色权限 |
 | 本服务维护 | 登录 | 登录 + 用户拥有哪些角色 |
-| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名}` |
+| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名, Kind: enforcer.KindRole}` |
 | 优点 | 谁有什么权限都在管理端统一查看和调整 | 不用同步用户，接入最快 |
 | 代价 | 需要把用户同步到 Casdoor（新增、改名、离职） | 「谁是什么角色」分散在各服务中，管理端看不到 |
 
@@ -297,13 +297,13 @@ func authorize(enf *enforcer.Enforcer, org string) func(http.Handler) http.Handl
 **做法 B：角色由本服务管理，Casdoor 只管「角色能做什么」**
 
 Casdoor 里只建角色和权限，不放本服务的用户。本服务记录用户拥有的角色，判定时用 `EnforceAny` 逐个角色询问，任一角色允许即通过
-（Casbin 中角色等于其自身，子角色继承同样生效，已实测）：
+（Casbin 中角色等于其自身，子角色继承同样生效，已实测）。按角色判定必须带 `Kind: enforcer.KindRole`，见下方「用户和角色的区分」：
 
 ```go
 func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj, act string) (bool, error) {
 	subjects := make([]enforcer.Subject, 0, len(roleNames))
 	for _, name := range roleNames { // 例如 credit_auditor，不含组织
-		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name})
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name, Kind: enforcer.KindRole})
 	}
 	ok, err := enf.EnforceAny(subjects, obj, act)
 	if err != nil {
@@ -312,6 +312,19 @@ func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj,
 	return ok, nil
 }
 ```
+
+**用户和角色的区分**
+
+`enforcer.Subject` 用 `Kind` 区分用户和角色，不填时按用户处理：
+
+```go
+enforcer.Subject{Organization: "zamloan", Name: "alice"}                                   // 用户
+enforcer.Subject{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole} // 角色
+```
+
+Casdoor 里用户和角色的 ID 格式相同（`组织/名称`），如果直接用这个 ID 判定，一个与角色同名的用户会被当成角色本身，拿到它的全部权限。
+所以导出策略时角色 ID 统一加 `role:` 前缀（`role:zamloan/credit_auditor`），用户保持 `zamloan/alice`，SDK 按 `Kind` 拼出对应的 ID，
+同名的用户和角色互不影响。另外 Casdoor 也禁止同一组织里用户名和角色名相同（新建、改名都会检查）；万一已有重名数据，导出接口会报错，要先改名。
 
 注意：做法 B 下配置了「拒绝」效果的权限只对命中的那个角色生效，不会否决用户的其他角色；需要拒绝优先时用做法 A。
 
@@ -341,7 +354,7 @@ if _, err := menu.Register(ctx, cli, "credit-menu", tree); err != nil {
     log.Printf("登记菜单失败（不影响鉴权，只影响权限页下拉）: %v", err)
 }
 
-// 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名
+// 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名，并加 Kind: enforcer.KindRole
 res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: user.Name}}, tree, menu.Options{})
 // res.Tree：可见的菜单树，直接返回给前端渲染
 // res.Codes：有权限的编码列表，前端用来控制按钮
@@ -422,7 +435,7 @@ func MyMenus(w http.ResponseWriter, r *http.Request) {
 | 超级管理员 | 全部 |
 
 前端用法：`menus` 渲染侧边栏；`codes` 控制按钮显示（例如有 `btn:credit:approve` 才显示审批按钮）；
-路由守卫也用 `codes` 判断，防止直接输入地址访问。管理后台要「预览某个角色能看到什么」时，`Subject` 的 `Name` 填角色名即可。
+路由守卫也用 `codes` 判断，防止直接输入地址访问。管理后台要「预览某个角色能看到什么」时，`Subject` 的 `Name` 填角色名，`Kind` 填 `enforcer.KindRole`。
 
 注意：
 

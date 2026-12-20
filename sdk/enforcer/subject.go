@@ -6,16 +6,42 @@ import (
 	"strings"
 )
 
-// ErrInvalidSubject 表示判定主体不合法：组织或名称为空、含 "/" 或首尾空白。
+// ErrInvalidSubject 表示判定主体不合法：组织或名称为空、含 "/" 或首尾空白，或类型未知。
 var ErrInvalidSubject = errors.New("enforcer: invalid subject")
 
-// Subject 是判定主体，可以是用户，也可以是角色。组织与名称分开传入，由 SDK 拼成 Casdoor 的 ID（组织/名称）。
+// Kind 是主体类型。
+type Kind int
+
+const (
+	// KindUser 表示用户，是默认值。
+	KindUser Kind = iota
+	// KindRole 表示角色。
+	KindRole
+)
+
+// RolePrefix 是 Casdoor 策略导出中角色 ID 的前缀，与用户 ID 区分，同名的用户和角色不会混在一起。
+const RolePrefix = "role:"
+
+// String 返回主体类型的名称。
+func (k Kind) String() string {
+	switch k {
+	case KindUser:
+		return "user"
+	case KindRole:
+		return "role"
+	default:
+		return fmt.Sprintf("kind(%d)", int(k))
+	}
+}
+
+// Subject 是判定主体。组织与名称分开传入，由 SDK 拼成策略中的 ID；Kind 不填时按用户处理。
 type Subject struct {
 	Organization string // 组织名，例如 zamloan
 	Name         string // 用户名或角色名，不含组织，例如 alice、credit_auditor
+	Kind         Kind   // KindUser（默认）或 KindRole
 }
 
-// ID 校验并返回 Casdoor ID，形如 zamloan/alice。
+// ID 校验并返回策略中的 ID：用户形如 zamloan/alice，角色形如 role:zamloan/credit_auditor。
 func (s Subject) ID() (string, error) {
 	if err := validatePart("organization", s.Organization); err != nil {
 		return "", err
@@ -23,7 +49,14 @@ func (s Subject) ID() (string, error) {
 	if err := validatePart("name", s.Name); err != nil {
 		return "", err
 	}
-	return s.Organization + "/" + s.Name, nil
+	switch s.Kind {
+	case KindUser:
+		return s.Organization + "/" + s.Name, nil
+	case KindRole:
+		return RolePrefix + s.Organization + "/" + s.Name, nil
+	default:
+		return "", fmt.Errorf("%w: unknown kind %d", ErrInvalidSubject, int(s.Kind))
+	}
 }
 
 func validatePart(field string, v string) error {

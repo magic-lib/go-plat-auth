@@ -108,6 +108,13 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 	}
 
 	renameRole := name != role.Name
+	// go-plat-auth：改名后的角色名不能与同组织的用户名相同
+	if renameRole {
+		err = checkRoleNameNotUser(role.Owner, role.Name)
+		if err != nil {
+			return false, err
+		}
+	}
 	oldPermissions := []*Permission{}
 	if renameRole {
 		oldPermissions, err = GetPermissionsByRole(id)
@@ -153,6 +160,12 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 }
 
 func AddRole(role *Role) (bool, error) {
+	// go-plat-auth：角色名不能与同组织的用户名相同
+	err := checkRoleNameNotUser(role.Owner, role.Name)
+	if err != nil {
+		return false, err
+	}
+
 	affected, err := ormer.Engine.Insert(role)
 	if err != nil {
 		return false, err

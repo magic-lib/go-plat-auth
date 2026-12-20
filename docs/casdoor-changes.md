@@ -15,6 +15,8 @@
 | 2026-12-21 | `casdoor/routers/router.go` | 新增两行路由 `GET /api/get-menu-items`、`POST /api/register-menu-items` | 同上；合并上游时保留这两行 |
 | 2026-12-21 | `casdoor/object/ormer.go` | 新增 `a.sync(new(MenuItem))` | 启动时自动建表；合并上游时保留 |
 | 2026-12-21 | `casdoor/web/src/pages/PermissionEditPage.tsx` | 资源类型「菜单」：资源从登记清单下拉选择（显示层级路径，名称可搜索，不能手输，未登记的标「已失效」），动作只能选 view 或全部 | 菜单编码不用手输，避免填错 |
+| 2026-12-21 | `casdoor/object/subject_name.go`（新增）、`subject_name_test.go`（新增）、`permission_export.go` | 策略导出时角色 ID 加 `role:` 前缀（p 规则第一列、g 规则前两列）；存在同名用户和角色时导出报错 | 用户和角色 ID 格式相同，同名用户会被当成角色本身而越权 |
+| 2026-12-21 | `casdoor/object/user.go`、`casdoor/object/role.go` | `AddUser`、`UpdateUser`（改名）检查同组织无同名角色；`AddRole`、`UpdateRole`（改名）检查同组织无同名用户 | 同上，从源头避免重名；合并上游时保留这几处检查 |
 | 2026-12-21 | `casdoor/web/src/backend/MenuItemBackend.ts`（新增）、`lib/enum-labels.tsx`、`locales/zh`、`locales/en/data.json` | 查询登记清单的前端接口；资源类型新增 `Menu`；新增文案「菜单」「已失效」「查看」 | 同上 |
 
 ## 授权协议注意事项（导入时核对）
@@ -41,11 +43,17 @@
 - `modelText` 是 Casdoor 实际使用的模型：`policy_definition` 已补齐到 6 列，末列为 `permissionId`，与 `policies` 的列数一致，可直接用 `model.NewModelFromString` 加载。
 - `version` 是模型和排序后规则的 sha256，内容不变则不变，SDK 用它跳过无变化的拉取。
 - 鉴权沿用 Casdoor 的规则：全局管理员、该组织管理员，或**该组织下应用**的 clientId/clientSecret（Basic Auth）可以读；其他组织的应用凭证会被拒绝。
+- 角色 ID 加 `role:` 前缀（`role:zamloan/credit_auditor`），用户 ID 不变；分组本来就带 `group:` 前缀。同组织存在同名的用户和角色时返回错误，不导出规则（2026-12-21 起）。
 
 本地验证（P0 环境，2026-12-20）：
 - credit、manager 两个域及不限域时导出的规则正确；角色成员变化后版本号改变，恢复后版本号回到原值。
 - 未登录被拒绝；`app-credit` 凭证可读 `zamloan`，读 `built-in` 返回 Unauthorized operation。
 - 用 casbin v2.77.2 加载导出的模型和规则做本地判定，6 个用例与 Casdoor 远程判定结果一致。
+
+角色前缀与重名检查（P0 环境，2026-12-21）：
+- 导出的 p、g 规则中角色均为 `role:zamloan/...`，用户为 `zamloan/...`。
+- 新建与角色同名的用户、新建与用户同名的角色、用户改名为角色名、角色改名为用户名，4 种情况都被拒绝，数据未变。
+- SDK 加载导出规则：alice、carol 用户允许，bob 拒绝；`credit_auditor`、`credit_leader` 按角色允许；按用户查 `credit_auditor` 拒绝。
 
 ## 新增接口：菜单编码登记
 
