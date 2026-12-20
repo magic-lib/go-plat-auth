@@ -371,6 +371,63 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 
 `Filter` 不修改传入的树，`Extra` 里的业务字段原样带回。判定在本地内存进行，几百个节点也只要几毫秒。
 
+#### 菜单节点和编码
+
+`menu.Item` 的字段：
+
+| 字段 | 说明 |
+|---|---|
+| `Code` | 菜单编码，**必填且整棵树内唯一**，权限按它配置；不能是 `*`（代表全部） |
+| `Name` | 显示名称，权限页下拉里显示的就是它 |
+| `Path`、`Icon` | 前端路由和图标，只给前端用，不参与判定，也不登记到 Casdoor |
+| `Extra` | 业务系统自己的字段（排序、类型等），过滤时原样带回 |
+| `Children` | 子菜单、按钮 |
+| `Granted` | 只在过滤结果里有：`false` 表示本身没权限，只是因为子菜单可见才显示的容器 |
+
+编码就是一个字符串，菜单模型 `rbac-dom-code` 做精确匹配，所以既可以用 `menu:credit:list` 这种编码，也可以**直接用路由地址**。建议：
+
+| 节点 | 编码 | 例子 |
+|---|---|---|
+| 叶子菜单 | 路由地址（前端拿 `codes` 直接做路由守卫，不用再维护对照表），或 `menu:` 编码 | `/credit/list` 或 `menu:credit:list` |
+| 目录（只用来展开子菜单） | 路由前缀或 `menu:` 编码 | `/credit` 或 `menu:credit` |
+| 按钮 | 没有路由，只能用编码 | `btn:credit:approve` |
+
+用路由地址当编码时注意：
+
+- 前端改了路由，编码跟着变，已配置的权限会变成「已失效」，要在权限页重新选；路由经常变动的话还是用 `menu:` 编码，路由放在 `Path` 里。
+- 带参数的详情页（如 `/order/:id`）不要登记成菜单，它的访问控制交给接口权限。
+- 同一个路由在两处菜单出现时，编码会重复导致登记失败，其中一处要换编码。
+- 菜单权限必须用 `rbac-dom-code`：`rbac-dom` 是 keyMatch2，路由里的 `*`、`:id` 会被当成通配符。
+- 菜单要用单独的域（如 `credit-menu`），不要和接口权限的域（`credit`）混用，否则接口的通配规则（如 `/credit/*`）可能连带授权菜单。
+
+#### 按人还是按角色查
+
+`menu.Filter` 的主体是 `enforcer.Subject`：
+
+```go
+type Subject struct {
+	Organization string // 组织名，例如 zamloan
+	Name         string // 用户名或角色名，只填名称，不要自己拼「组织/名称」
+	Kind         Kind   // 不填是用户（enforcer.KindUser）；按角色查填 enforcer.KindRole
+}
+```
+
+```go
+// 按人查：他所属的角色、子角色都会算进去（「我的菜单」接口用这个）
+menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: "alice"}}, tree, menu.Options{})
+
+// 按角色查：管理后台预览「这个角色能看到什么」
+menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole}}, tree, menu.Options{})
+
+// 本服务自己管理用户的角色（做法 B）：把他的角色都传进去，菜单合并
+menu.Filter(menuEnf, []enforcer.Subject{
+	{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole},
+	{Organization: "zamloan", Name: "order_viewer", Kind: enforcer.KindRole},
+}, tree, menu.Options{})
+```
+
+组织或名称为空、带 `/`、首尾有空格时返回 `enforcer.ErrInvalidSubject`。`menu.Options.Action` 默认是 `view`，与权限页「查看」一致，一般不用改。
+
 #### 示例：不同角色看到不同的菜单
 
 **第 1 步：业务系统维护完整的菜单树**，每个节点一个唯一编码：
