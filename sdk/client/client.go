@@ -2,6 +2,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,12 +87,61 @@ func (c *Client) GetPermissionPolicies(ctx context.Context, domain string, versi
 	return &res, nil
 }
 
+// MenuItem 是登记到 Casdoor 的一个菜单（或按钮）编码，用于权限页的下拉选择。
+type MenuItem struct {
+	Code       string `json:"code"`
+	Name       string `json:"name"`
+	ParentCode string `json:"parentCode,omitempty"`
+}
+
+// RegisterMenuItems 用 items 整体替换本组织 domain 域登记的菜单编码（新增的加上，没传的删除），
+// 返回登记的数量。items 为空会清空该域的登记。
+func (c *Client) RegisterMenuItems(ctx context.Context, domain string, items []MenuItem) (int, error) {
+	if domain == "" {
+		return 0, errors.New("client: domain is required")
+	}
+	if items == nil {
+		items = []MenuItem{}
+	}
+	body := struct {
+		Owner  string     `json:"owner"`
+		Domain string     `json:"domain"`
+		Items  []MenuItem `json:"items"`
+	}{Owner: c.cfg.Organization, Domain: domain, Items: items}
+
+	var count int
+	if err := c.do(ctx, http.MethodPost, "/api/register-menu-items", nil, body, &count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.Endpoint+path+"?"+query.Encode(), nil)
+	return c.do(ctx, http.MethodGet, path, query, nil, out)
+}
+
+// do 发送请求并解析 Casdoor 的统一返回；in 不为空时以 JSON 作为请求体。
+func (c *Client) do(ctx context.Context, method string, path string, query url.Values, in any, out any) error {
+	target := c.cfg.Endpoint + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	var reqBody io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("casdoor %s: encode body: %w", path, err)
+		}
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reqBody)
 	if err != nil {
 		return fmt.Errorf("casdoor %s: build request: %w", path, err)
 	}
 	req.SetBasicAuth(c.cfg.ClientID, c.cfg.ClientSecret)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

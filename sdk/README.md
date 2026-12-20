@@ -117,6 +117,7 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 // res.Tree 可见的菜单树（Granted=false 表示只是容器），res.Codes 有权限的编码
 ```
 
+启动时调用 `menu.Register(ctx, cli, domain, tree)` 把菜单树登记到 Casdoor，权限页资源类型选「菜单」即可下拉选择编码。
 菜单用单独的域和 `rbac-dom-code` 模型，动作默认 `view`。需要区分「明确拒绝」和「没有配置」时，
 可直接用 `enf.DecideSubject` 返回的 `enforcer.DecisionAllow` / `DecisionDeny` / `DecisionNone`。详见仓库根目录 README「菜单权限」一节。
 

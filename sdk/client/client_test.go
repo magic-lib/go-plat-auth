@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,5 +74,52 @@ func TestHTTPStatusError(t *testing.T) {
 	c, _ := New(Config{Endpoint: srv.URL, ClientID: "cid", ClientSecret: "s", Organization: "zamloan"})
 	if _, err := c.GetPermissionPolicies(context.Background(), "credit", ""); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("want status error, got %v", err)
+	}
+}
+
+func TestRegisterMenuItems(t *testing.T) {
+	var got struct {
+		Owner  string     `json:"owner"`
+		Domain string     `json:"domain"`
+		Items  []MenuItem `json:"items"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if r.Method != http.MethodPost || r.URL.Path != "/api/register-menu-items" || r.URL.RawQuery != "" ||
+			!ok || user != "id" || pass != "secret" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected request: %s %s %q", r.Method, r.URL.String(), r.Header.Get("Content-Type"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"status":"ok","data":2}`))
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Endpoint: srv.URL, ClientID: "id", ClientSecret: "secret", Organization: "zamloan"})
+	n, err := c.RegisterMenuItems(context.Background(), "credit-menu", []MenuItem{
+		{Code: "menu:credit", Name: "信审"},
+		{Code: "menu:credit:list", Name: "列表", ParentCode: "menu:credit"},
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("got %d, %v", n, err)
+	}
+	if got.Owner != "zamloan" || got.Domain != "credit-menu" || len(got.Items) != 2 || got.Items[1].ParentCode != "menu:credit" {
+		t.Errorf("unexpected body: %+v", got)
+	}
+
+	if _, err := c.RegisterMenuItems(context.Background(), "", nil); err == nil {
+		t.Error("empty domain should fail")
+	}
+}
+
+func TestRegisterMenuItemsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"error","msg":"the menu code: a is duplicated"}`))
+	}))
+	defer srv.Close()
+	c, _ := New(Config{Endpoint: srv.URL, ClientID: "id", ClientSecret: "secret", Organization: "zamloan"})
+	if _, err := c.RegisterMenuItems(context.Background(), "credit-menu", nil); err == nil || !strings.Contains(err.Error(), "duplicated") {
+		t.Errorf("got %v", err)
 	}
 }

@@ -336,6 +336,11 @@ tree := []*menu.Item{ // 也可以从配置或数据库读出来
     }},
 }
 
+// 启动时把菜单树登记到 Casdoor，权限页的资源类型选「菜单」后可以直接下拉选择编码
+if _, err := menu.Register(ctx, cli, "credit-menu", tree); err != nil {
+    log.Printf("登记菜单失败（不影响鉴权，只影响权限页下拉）: %v", err)
+}
+
 // 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名
 res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: user.Name}}, tree, menu.Options{})
 // res.Tree：可见的菜单树，直接返回给前端渲染
@@ -368,7 +373,11 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 ```
 
 **第 2 步：Casdoor 里给每个角色配能看的编码**。「Casbin 权限管理 → 权限」，域都填 `credit-menu`，模型都选 `rbac-dom-code`，
-资源类型选「自定义」，动作填 `view`；再在「角色」里把人加进角色（一个人可以属于多个角色，菜单合并）：
+资源类型选「**菜单**」，资源从下拉里选（显示为「信审 / 信审列表（menu:credit:list）」，可按名称或编码搜索；第一项「全部」即 `*`），
+动作选「查看」；再在「角色」里把人加进角色（一个人可以属于多个角色，菜单合并）。
+
+下拉里的编码来自业务系统启动时的 `menu.Register`：先启动一次业务系统，Casdoor 里才有可选的菜单。
+下拉不能手输；业务系统删掉的编码，已配置的权限里会标「已失效」，照常生效，需要管理员手动移除。
 
 | 角色 | 资源（菜单编码） | 效果 |
 |---|---|---|
@@ -507,7 +516,7 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 | 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
 | 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
 | 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
-| 资源类型 | **必须选「自定义」** | 自定义 |
+| 资源类型 | 接口权限选「**自定义**」；菜单权限选「**菜单**」（见上文「菜单权限」） | 自定义 |
 | 资源 | 输入后按回车，可填多个 | `/api/credit/*` |
 | 动作 | 手动输入后按回车，可填多个；HTTP 方法要**大写** | `GET` |
 | 效果 | 允许 / 拒绝 | 允许 |
