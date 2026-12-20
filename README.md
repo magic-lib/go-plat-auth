@@ -353,6 +353,74 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 
 `Filter` 不修改传入的树，`Extra` 里的业务字段原样带回。判定在本地内存进行，几百个节点也只要几毫秒。
 
+#### 示例：不同角色看到不同的菜单
+
+**第 1 步：业务系统维护完整的菜单树**，每个节点一个唯一编码：
+
+```text
+信审 menu:credit
+├─ 信审列表 menu:credit:list
+├─ 导出 menu:credit:export
+└─ 审批按钮 btn:credit:approve
+订单 menu:order
+├─ 订单列表 menu:order:list
+└─ 退款 menu:order:refund
+```
+
+**第 2 步：Casdoor 里给每个角色配能看的编码**。「Casbin 权限管理 → 权限」，域都填 `credit-menu`，模型都选 `rbac-dom-code`，
+资源类型选「自定义」，动作填 `view`；再在「角色」里把人加进角色（一个人可以属于多个角色，菜单合并）：
+
+| 角色 | 资源（菜单编码） | 效果 |
+|---|---|---|
+| 信审员 `credit_auditor` | `menu:credit:list` | 允许 |
+| 信审主管 `credit_leader` | `menu:credit`（整个信审模块） | 允许 |
+| 订单专员 `order_viewer` | `menu:order` | 允许 |
+| 订单专员 `order_viewer` | `menu:order:refund` | 拒绝 |
+| 超级管理员 `super_admin` | `*` | 允许 |
+
+**第 3 步：业务系统提供「我的菜单」接口**，挂在登录校验中间件后面，前端登录后调用一次：
+
+```go
+// GET /api/my/menus
+func MyMenus(w http.ResponseWriter, r *http.Request) {
+    claims, ok := middleware.ClaimsFromContext(r.Context()) // 当前登录用户
+    if !ok {
+        http.Error(w, "unauthorized", http.StatusUnauthorized)
+        return
+    }
+    res, err := menu.Filter(menuEnf,
+        []enforcer.Subject{{Organization: claims.Owner, Name: claims.Name}},
+        menuTree, menu.Options{})
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusInternalServerError)
+        return
+    }
+    w.Header().Set("Content-Type", "application/json")
+    _ = json.NewEncoder(w).Encode(map[string]any{"menus": res.Tree, "codes": res.Codes})
+}
+```
+
+只传用户本人即可，他属于哪些角色、角色的子角色，SDK 会自动算进去。
+
+**结果：同一个接口，不同的人拿到不同的菜单**
+
+| 登录的人 | 看到的菜单 |
+|---|---|
+| 信审员 | 信审（容器）→ 信审列表 |
+| 信审主管 | 信审 → 信审列表、导出、审批按钮 |
+| 订单专员 | 订单 → 订单列表（退款被拒绝，看不到） |
+| 既是信审员又是订单专员 | 以上两份合并 |
+| 超级管理员 | 全部 |
+
+前端用法：`menus` 渲染侧边栏；`codes` 控制按钮显示（例如有 `btn:credit:approve` 才显示审批按钮）；
+路由守卫也用 `codes` 判断，防止直接输入地址访问。管理后台要「预览某个角色能看到什么」时，`Subject` 的 `Name` 填角色名即可。
+
+注意：
+
+- **菜单隐藏不等于安全**：菜单只决定看不看得见，后端接口仍要用接口域（如 `credit`）的权限鉴权，否则绕过页面直接调接口照样能操作。
+  所以每个角色一般配两套权限：菜单编码一套，对应的接口路径一套。
+- 改了角色的菜单权限后，部署了变更通知中转一般 30 秒内生效，最长 60 秒；前端要重新调用「我的菜单」（刷新页面或重新登录）才能看到新菜单。
+
 ## 三、管理端配置（Casdoor 界面）
 
 用 `built-in/admin` 登录 Casdoor。对应关系：
