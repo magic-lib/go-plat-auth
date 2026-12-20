@@ -1,0 +1,114 @@
+# go-plat-auth/sdk
+
+业务服务引入的鉴权 SDK：本地校验 Casdoor 签发的 JWT，从 Casdoor 拉取本系统（域）的策略在内存中判定。
+
+```bash
+go get github.com/magic-lib/go-plat-auth/sdk
+```
+
+| 包 | 作用 |
+|---|---|
+| `client` | 调用 Casdoor 策略导出接口 `GET /api/get-permission-policies`（应用 ClientId/ClientSecret，Basic Auth） |
+| `enforcer` | 本地判定：加载策略，按版本号定期核对（默认 60 秒），`Notify()` 触发立即重新加载；加载失败沿用旧策略，从未加载成功则拒绝 |
+| `casdoorauth` | 用 Casdoor 证书校验 access token：签名、过期时间、iss、aud、令牌类型 |
+| `middleware` | net/http 中间件：401 未登录或令牌无效，403 无权限，500 判定出错；`GoZero()` 转成 go-zero 中间件 |
+| `notify` | 权限变更通知：`NewWebhookHandler` 接收 Casdoor Webhook 并发布到 Redis，`Start` 订阅后回调（通常是 `enf.Notify`） |
+| `notify/redisv8`、`notify/redisv9` | 把 go-redis v8 / v9 客户端适配为 `notify.Publisher`、`notify.Subscriber` |
+
+## 用法
+
+```go
+c, err := client.New(client.Config{
+	Endpoint:     "http://casdoor:8000",
+	ClientID:     cfg.ClientID,     // 本系统在 Casdoor 中的应用
+	ClientSecret: cfg.ClientSecret, // 从配置或密钥服务读取，不要写在代码里
+	Organization: "zamloan",
+})
+if err != nil {
+	return fmt.Errorf("new casdoor client: %w", err)
+}
+
+enf, err := enforcer.New(c, enforcer.Config{
+	Domain:  "credit", // 本系统的域
+	OnError: func(err error) { logx.Errorf("reload policies: %v", err) },
+})
+if err != nil {
+	return fmt.Errorf("new enforcer: %w", err)
+}
+if err := enf.Load(ctx); err != nil { // 启动时先同步加载一次
+	return fmt.Errorf("load policies: %w", err)
+}
+enf.Start(ctx) // 后台定期核对；收到权限变更消息时调用 enf.Notify()
+
+v, err := casdoorauth.NewVerifier(casdoorauth.Config{
+	CertificatePEM: certPEM,      // Casdoor 中该应用使用的证书
+	Audience:       cfg.ClientID, // 只接受签给本系统的令牌
+})
+if err != nil {
+	return fmt.Errorf("new verifier: %w", err)
+}
+
+mw, err := middleware.New(middleware.Options{
+	Verifier:   v,
+	Authorizer: enf,
+	Skipper:    func(r *http.Request) bool { return r.URL.Path == "/health" },
+})
+if err != nil {
+	return fmt.Errorf("new auth middleware: %w", err)
+}
+
+// net/http、chi：mw(handler)
+// go-zero：server.Use(middleware.GoZero(mw))
+// 业务代码取当前用户：claims, ok := middleware.ClaimsFromContext(r.Context())
+```
+
+## 权限变更通知
+
+```
+Casdoor 改角色/权限 ──Webhook──▶ 中转（NewWebhookHandler）──Redis 发布──▶ 各业务服务（notify.Start）──▶ enf.Notify() 立即重载
+```
+
+中转部署在任意一个内网服务里（只需一个）：
+
+```go
+relay, err := notify.NewWebhookHandler(notify.WebhookOptions{
+	Publisher: redisv9.New(rdb),     // go-redis v8 用 redisv8.New(rdb)
+	Token:     cfg.WebhookToken,     // 共享密钥，与 Casdoor Webhook 的 X-Webhook-Token 头一致
+	OnError:   func(err error) { logx.Errorf("webhook relay: %v", err) },
+})
+if err != nil {
+	return fmt.Errorf("new webhook relay: %w", err)
+}
+mux.Handle("/casdoor/webhook", relay)
+```
+
+各业务服务订阅：
+
+```go
+err := notify.Start(ctx, redisv9.New(rdb), notify.SubscribeOptions{
+	Organization: "zamloan", // 只处理本组织的变更
+	OnError:      func(err error) { logx.Errorf("policy notify: %v", err) },
+}, func(notify.Message) { enf.Notify() })
+if err != nil {
+	return fmt.Errorf("subscribe policy changes: %w", err)
+}
+```
+
+Casdoor 中的 Webhook 配置：
+- **挂在 `built-in` 组织下**：非 built-in 组织的 Webhook 只能访问公网地址，发不到内网中转。挂在 built-in 下会收到所有组织的事件，中转按被修改对象的 owner 填 `organization`，订阅方按组织过滤。
+- URL 填中转地址，Method `POST`，Content-Type `application/json`；Headers 加 `X-Webhook-Token: <共享密钥>`。
+- Events 勾选 `notify.DefaultActions` 中的事件（角色、权限、用户、分组、模型的增删改和批量上传）。
+
+行为说明：
+- 执行失败的请求、无关事件会被中转跳过（返回 204）；密钥不对返回 401；发布 Redis 失败返回 502，由 Casdoor 重试。
+- Casdoor 每 30 秒轮询投递一次 Webhook，所以改动后一般 30 秒内生效（本机实测 12.5 秒、29.9 秒）。
+- Redis Pub/Sub 不保证送达（服务重启、断线期间的消息会丢），enforcer 每 60 秒的版本核对是兜底。
+
+判定时 subject 是 Casdoor 用户 ID（`组织/用户名`），object 是请求路径，action 是 HTTP 方法；
+权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
+
+## 检查
+
+```bash
+make sdk-check   # 在仓库根目录：gofmt、vet、build、test（GOWORK=off）
+```
