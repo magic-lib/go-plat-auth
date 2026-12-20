@@ -109,6 +109,8 @@ Casdoor 中的 Webhook 配置：
 自己调用判定时用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, obj, act)`，
 按角色判定加 `Kind: enforcer.KindRole`；组织和名称分开传入，由 SDK 拼接并校验（为空、带 `/`、首尾空格、类型未知返回 `enforcer.ErrInvalidSubject`）；
 按多个角色判定用 `enf.EnforceAny`。
+多环境时 `client.Config` 和 `Subject` 都填 `Env`（如 `test`、`pro`，原样使用），实际组织为 `组织-环境`；
+`Subject` 的实际组织与已加载策略不一致时返回 `enforcer.ErrOrganizationMismatch`。
 权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
 
 ## 菜单过滤

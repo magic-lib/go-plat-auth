@@ -52,7 +52,7 @@ func (e *Enforcer) Decide(sub string, obj string, act string) (Decision, error) 
 
 // DecideSubject 与 Decide 相同，主体用 Subject 传入。
 func (e *Enforcer) DecideSubject(s Subject, obj string, act string) (Decision, error) {
-	id, err := s.ID()
+	id, err := e.subjectID(s)
 	if err != nil {
 		return DecisionNone, err
 	}

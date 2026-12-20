@@ -3,6 +3,7 @@ package enforcer
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,14 @@ func TestSubjectID(t *testing.T) {
 	id, err = Subject{Organization: "zamloan", Name: "credit_auditor", Kind: KindRole}.ID()
 	if err != nil || id != "role:zamloan/credit_auditor" {
 		t.Fatalf("role ID() = %q, %v", id, err)
+	}
+	id, err = Subject{Organization: "zamloan", Env: "test", Name: "alice"}.ID()
+	if err != nil || id != "zamloan-test/alice" {
+		t.Fatalf("env ID() = %q, %v", id, err)
+	}
+	id, err = Subject{Organization: "zamloan", Env: "pro", Name: "credit_auditor", Kind: KindRole}.ID()
+	if err != nil || id != "role:zamloan-pro/credit_auditor" {
+		t.Fatalf("env role ID() = %q, %v", id, err)
 	}
 	if KindUser.String() != "user" || KindRole.String() != "role" || Kind(9).String() != "kind(9)" {
 		t.Error("Kind.String 不符合预期")
@@ -27,6 +36,8 @@ func TestSubjectID(t *testing.T) {
 		{Organization: "zamloan", Name: " alice"},
 		{Organization: "zamloan ", Name: "alice"},
 		{Organization: "zamloan", Name: "alice", Kind: Kind(9)},
+		{Organization: "zamloan", Env: "te/st", Name: "alice"},
+		{Organization: "zamloan", Env: " test", Name: "alice"},
 	}
 	for _, s := range bad {
 		if _, err := s.ID(); !errors.Is(err, ErrInvalidSubject) {
@@ -89,5 +100,45 @@ func TestEnforceSubjectAndAny(t *testing.T) {
 	notLoaded, _ := New(&fakeSource{}, Config{Domain: "credit"})
 	if _, err := notLoaded.EnforceSubject(user("alice"), "/api/credit/order", "GET"); !errors.Is(err, ErrNotLoaded) {
 		t.Fatalf("want ErrNotLoaded, got %v", err)
+	}
+}
+
+func TestSubjectOrganizationMismatch(t *testing.T) {
+	p := creditPolicies("v1", "zamloan-test/alice")
+	p.Owner = "zamloan-test"
+	for i, rule := range p.Policies {
+		p.Policies[i][0] = strings.Replace(rule[0], "zamloan/", "zamloan-test/", 1)
+	}
+	for i, rule := range p.GroupingPolicies {
+		for j := 0; j < 2; j++ {
+			p.GroupingPolicies[i][j] = strings.Replace(rule[j], "zamloan/", "zamloan-test/", 1)
+		}
+	}
+	e, _ := New(&fakeSource{policies: p}, Config{Domain: "credit"})
+	if err := e.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.Organization() != "zamloan-test" {
+		t.Fatalf("Organization() = %q", e.Organization())
+	}
+
+	ok, err := e.EnforceSubject(Subject{Organization: "zamloan", Env: "test", Name: "alice"}, "/api/credit/order", "GET")
+	if err != nil || !ok {
+		t.Fatalf("same env = %v, %v; want true", ok, err)
+	}
+	ok, err = e.EnforceSubject(Subject{Organization: "zamloan", Env: "test", Name: "credit_auditor", Kind: KindRole}, "/api/credit/order", "GET")
+	if err != nil || !ok {
+		t.Fatalf("same env role = %v, %v; want true", ok, err)
+	}
+	for _, s := range []Subject{
+		{Organization: "zamloan", Env: "pro", Name: "alice"},
+		{Organization: "zamloan", Name: "alice"},
+	} {
+		if ok, err := e.EnforceSubject(s, "/api/credit/order", "GET"); ok || !errors.Is(err, ErrOrganizationMismatch) {
+			t.Errorf("%+v: got %v, %v; want ErrOrganizationMismatch", s, ok, err)
+		}
+		if d, err := e.DecideSubject(s, "/api/credit/order", "GET"); d != DecisionNone || !errors.Is(err, ErrOrganizationMismatch) {
+			t.Errorf("%+v: Decide got %v, %v; want ErrOrganizationMismatch", s, d, err)
+		}
 	}
 }

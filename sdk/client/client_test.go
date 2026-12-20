@@ -123,3 +123,47 @@ func TestRegisterMenuItemsError(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestEnvOrganization(t *testing.T) {
+	cases := []struct{ org, env, want string }{
+		{"zamloan", "", "zamloan"},
+		{"zamloan", "test", "zamloan-test"},
+		{"zamloan", "pro", "zamloan-pro"},
+		{"zamloan", "release", "zamloan-release"},
+	}
+	for _, c := range cases {
+		if got := OrganizationName(c.org, c.env); got != c.want {
+			t.Errorf("OrganizationName(%q, %q) = %q, want %q", c.org, c.env, got, c.want)
+		}
+	}
+
+	var owners []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			owners = append(owners, r.URL.Query().Get("owner"))
+			_, _ = w.Write([]byte(`{"status":"ok","data":{"owner":"zamloan-test"}}`))
+			return
+		}
+		var body struct {
+			Owner string `json:"owner"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		owners = append(owners, body.Owner)
+		_, _ = w.Write([]byte(`{"status":"ok","data":0}`))
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Endpoint: srv.URL, ClientID: "id", ClientSecret: "secret", Organization: "zamloan", Env: "test"})
+	if c.Owner() != "zamloan-test" {
+		t.Fatalf("Owner() = %q", c.Owner())
+	}
+	if _, err := c.GetPermissionPolicies(context.Background(), "credit", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RegisterMenuItems(context.Background(), "credit-menu", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 2 || owners[0] != "zamloan-test" || owners[1] != "zamloan-test" {
+		t.Errorf("owners = %v", owners)
+	}
+}

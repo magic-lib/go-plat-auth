@@ -185,6 +185,7 @@ go get github.com/magic-lib/go-plat-auth/sdk@latest
 |---|---|
 | Casdoor 地址 | 部署时的内网地址，例如 `http://casdoor:8000` |
 | 组织名 | 管理端「用户管理 → 组织」，例如 `zamloan` |
+| 环境（可选） | 例如 `test`、`pro`、`release`，原样使用；填了之后实际组织为 `组织名-环境`，见第 10 节 |
 | 域 | 本系统在权限里使用的域，例如 `credit`（与管理端配置权限时填的一致） |
 | ClientId / ClientSecret | 管理端「身份认证 → 应用 → 本系统应用」。ClientSecret 放密钥配置，不写进代码 |
 | 证书 PEM | 管理端「身份认证 → 证书」中本系统应用使用的证书（应用未单独指定时为 `cert-built-in`），复制「证书」内容（不是私钥） |
@@ -616,6 +617,54 @@ SDK 判定时**不访问 Casdoor**，每个请求、每个人的判定都在本�
 - **重新加载**：先用新规则建好一个新的 casbin，再整体替换旧的；替换前的判定用旧规则，不会读到一半新一半旧的规则。
 - **内存**：规则条数大约是「权限 × 资源 × 动作 × 域」加上成员关系条数。几千个用户、几百个菜单是几万条短字符串，几 MB 内存；
   规则多到几十万条时重新加载会变慢，但只在规则有变化时发生。
+
+### 10. 多环境：一套 Casdoor 配置 test、pro 等多个业务环境
+
+每个业务环境在 Casdoor 里是**一个独立的组织**，名称为 `组织名-环境`，例如 `zamloan-test`、`zamloan-pro`。
+环境名原样使用，叫 `pro` 还是 `release` 都可以，SDK 不做转换。各环境的用户、角色、角色成员、权限、应用完全独立，
+所以同一个人可以在 test 是管理员、在正式环境只是普通员工，test 的账号也登录不了正式环境。
+
+业务系统代码不用改，每个环境只换配置里的环境名和应用凭证：
+
+```go
+cli, err := client.New(client.Config{
+	Endpoint:     cfg.CasdoorEndpoint,
+	ClientID:     cfg.CasdoorClientID,     // 该环境组织下的应用
+	ClientSecret: cfg.CasdoorClientSecret,
+	Organization: "zamloan",
+	Env:          cfg.Env,                 // test、pro……；为空时就是 zamloan 本身
+})
+// 策略导出、菜单登记都自动使用 zamloan-test 这样的实际组织
+
+ok, err := enf.EnforceSubject(enforcer.Subject{
+	Organization: "zamloan",
+	Env:          cfg.Env,                 // 与 client.Config 的 Env 一致
+	Name:         user.Username,
+}, r.URL.Path, r.Method)
+```
+
+| 写法 | 实际组织 | 策略中的 ID |
+|---|---|---|
+| `Subject{Organization: "zamloan", Name: "alice"}` | `zamloan` | `zamloan/alice` |
+| `Subject{Organization: "zamloan", Env: "test", Name: "alice"}` | `zamloan-test` | `zamloan-test/alice` |
+| `Subject{Organization: "zamloan", Env: "pro", Name: "credit_auditor", Kind: enforcer.KindRole}` | `zamloan-pro` | `role:zamloan-pro/credit_auditor` |
+
+- **传错环境会报错**：一个 enforcer 只加载一个组织的规则。`Subject` 的实际组织与已加载的不一致时（例如 test 服务里传了 `Env: "pro"`，
+  或忘了传 `Env`），返回 `enforcer.ErrOrganizationMismatch`，而不是静默拒绝。`enf.Organization()` 可以查看已加载的组织。
+- `Env` 不能带 `/`、首尾不能有空格，否则返回 `enforcer.ErrInvalidSubject`。
+- 登录校验中间件不用改：用户登录后令牌里的组织就是 `zamloan-test`，自动对得上。
+
+**每个环境在管理端要准备的**（以 test 为例）：
+
+1. 组织 `zamloan-test`；
+2. 模型：启动时的自动初始化（`deploy/init_data.json`）只建在不带环境的组织里，环境组织要在「Casbin 权限管理 → 模型」里按同样的内容各建一份。
+   权限引用模型时写 `zamloan-test/rbac-dom`（组织/模型名）；
+3. 应用：每个系统一个，例如 `app-credit-test`，组织选 `zamloan-test`，ClientId/ClientSecret 各环境不同；
+4. 用户、角色、权限：按该环境需要配置。
+
+本机验证（P0，2026-12-21）：新建 `zamloan-test` 组织，bob 在 test 是信审员、在 `zamloan` 没有角色。
+SDK 用 `Env: "test"` 加载后 bob 允许、alice 拒绝；`zamloan` 组织里 alice 允许、bob 拒绝；在 test 的 enforcer 里传 `Env: "pro"` 或不传 `Env`
+都返回 `ErrOrganizationMismatch`。测试数据已删除。
 
 ## 三、管理端配置（Casdoor 界面）
 

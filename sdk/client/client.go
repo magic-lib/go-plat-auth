@@ -17,13 +17,23 @@ import (
 const defaultTimeout = 10 * time.Second
 
 // Config 是访问 Casdoor 的配置。ClientID、ClientSecret 用业务系统在 Casdoor 中对应应用的凭证，
-// 该应用必须属于 Organization，否则 Casdoor 会拒绝读取。
+// 该应用必须属于实际组织（见 OrganizationName），否则 Casdoor 会拒绝读取。
 type Config struct {
 	Endpoint     string       // Casdoor 地址，例如 http://casdoor:8000
 	ClientID     string       // 应用 ClientId
 	ClientSecret string       // 应用 ClientSecret
 	Organization string       // 组织名，例如 zamloan
+	Env          string       // 环境，例如 test、pro、release；非空时实际组织为「Organization-Env」，为空时就是 Organization
 	HTTPClient   *http.Client // 为空时使用超时 10 秒的默认客户端
+}
+
+// OrganizationName 返回组织在 Casdoor 中的实际名称：env 为空时是 org，否则是「org-env」，例如 zamloan-test。
+// env 原样使用，不做转换。
+func OrganizationName(org string, env string) string {
+	if env == "" {
+		return org
+	}
+	return org + "-" + env
 }
 
 // PermissionPolicies 对应 Casdoor 策略导出接口返回的 data。
@@ -61,6 +71,11 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, http: httpClient}, nil
 }
 
+// Owner 返回实际使用的组织名（含环境），例如 zamloan-test。
+func (c *Client) Owner() string {
+	return OrganizationName(c.cfg.Organization, c.cfg.Env)
+}
+
 // casdoorResponse 是 Casdoor 接口的统一返回结构。
 type casdoorResponse struct {
 	Status string          `json:"status"`
@@ -72,7 +87,7 @@ type casdoorResponse struct {
 // 未变化时返回的 NotModified 为 true，且不带规则。
 func (c *Client) GetPermissionPolicies(ctx context.Context, domain string, version string) (*PermissionPolicies, error) {
 	q := url.Values{}
-	q.Set("owner", c.cfg.Organization)
+	q.Set("owner", c.Owner())
 	if domain != "" {
 		q.Set("domain", domain)
 	}
@@ -107,7 +122,7 @@ func (c *Client) RegisterMenuItems(ctx context.Context, domain string, items []M
 		Owner  string     `json:"owner"`
 		Domain string     `json:"domain"`
 		Items  []MenuItem `json:"items"`
-	}{Owner: c.cfg.Organization, Domain: domain, Items: items}
+	}{Owner: c.Owner(), Domain: domain, Items: items}
 
 	var count int
 	if err := c.do(ctx, http.MethodPost, "/api/register-menu-items", nil, body, &count); err != nil {
