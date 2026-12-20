@@ -108,7 +108,10 @@ export default function PermissionEditPage() {
     return match ? match[1].split(",").map((token: string) => token.trim()).includes("dom") : false;
   };
 
-  const fields: EditField[] = [
+  // go-plat-auth：只用「角色 + 域 + 自定义资源/动作」授权，隐藏用不到的字段（隐藏后已有值保存时原样保留）
+  const hiddenFields = new Set(["groups", "adapter", "submitter", "approver", "approveTime", "state"]);
+
+  const allFields: EditField[] = [
     {
       type: "select",
       name: "owner",
@@ -257,6 +260,7 @@ export default function PermissionEditPage() {
       disabled: () => !Setting.isLocalAdminUser(account),
     },
   ];
+  const fields = allFields.filter((field) => !hiddenFields.has(field.name));
 
   return (
     <SimpleEditPage
