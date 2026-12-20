@@ -1,0 +1,18 @@
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+
+# 构建产物
+bin/
+*.exe
+*.test
+*.out
+
+# 本地配置与密钥
+.env
+*.local.yaml
+*.local.json
+
+# 前端依赖（casdoor/web）
+node_modules/
