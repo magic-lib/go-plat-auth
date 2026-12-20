@@ -176,7 +176,8 @@ claims, ok := middleware.ClaimsFromContext(r.Context())
 ```
 
 中间件的结果：未带令牌或令牌无效 **401**；无权限 **403**；判定出错（例如策略从未加载成功）**500**。
-可用 `Options.OnDenied` 改成本系统统一的错误格式。也可以不用中间件，直接调用 `enf.Enforce(userID, 资源, 动作)` 做按钮级、数据级判定。
+可用 `Options.OnDenied` 改成本系统统一的错误格式。也可以不用中间件，直接调用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, 资源, 动作)` 做按钮级、数据级判定；
+组织和名称分开传入，为空、带 `/` 或首尾空格时返回 `enforcer.ErrInvalidSubject`。
 
 ### 4. 权限变更后立即生效（可选）
 
@@ -236,23 +237,26 @@ mux.Handle("/casdoor/webhook", relay) // 这个路径不要挂鉴权中间件，
 |---|---|---|
 | Casdoor 里维护 | 用户、角色成员、角色权限 | 只有角色和角色权限 |
 | 本服务维护 | 登录 | 登录 + 用户拥有哪些角色 |
-| 判定时传入 | 用户 ID `组织/用户名` | 用户的每个角色 ID `组织/角色名` |
+| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名}` |
 | 优点 | 谁有什么权限都在管理端统一查看和调整 | 不用同步用户，接入最快 |
 | 代价 | 需要把用户同步到 Casdoor（新增、改名、离职） | 「谁是什么角色」分散在各服务中，管理端看不到 |
 
 **做法 A：用户放进 Casdoor（推荐）**
 
 把本服务的用户同步到 Casdoor（用户名保持一致，不需要密码，这些用户不会用 Casdoor 登录），在管理端给他们分配角色。
-本服务登录后用 `组织/用户名` 判定：
+本服务登录后用 `enforcer.Subject`（组织、用户名分开传入，SDK 负责拼接和校验）判定：
 
 ```go
-// 放在本服务自己的登录中间件之后
+// 放在本服务自己的登录中间件之后；org 是组织名（例如 zamloan），从配置读取
 func authorize(enf *enforcer.Enforcer, org string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			user := currentUser(r) // 本服务登录得到的用户
-			ok, err := enf.Enforce(org+"/"+user.Username, r.URL.Path, r.Method)
-			if err != nil {
+			ok, err := enf.EnforceSubject(enforcer.Subject{
+				Organization: org,
+				Name:         user.Username, // 只传用户名，不要自己拼「组织/用户名」
+			}, r.URL.Path, r.Method)
+			if err != nil { // 含组织或用户名为空、带 "/" 等不合法输入（enforcer.ErrInvalidSubject）
 				http.Error(w, "authorization unavailable", http.StatusInternalServerError)
 				return
 			}
@@ -271,21 +275,20 @@ func authorize(enf *enforcer.Enforcer, org string) func(http.Handler) http.Handl
 
 **做法 B：角色由本服务管理，Casdoor 只管「角色能做什么」**
 
-Casdoor 里只建角色和权限，不放本服务的用户。本服务记录用户拥有的角色，判定时逐个角色询问，任一角色允许即通过
+Casdoor 里只建角色和权限，不放本服务的用户。本服务记录用户拥有的角色，判定时用 `EnforceAny` 逐个角色询问，任一角色允许即通过
 （Casbin 中角色等于其自身，子角色继承同样生效，已实测）：
 
 ```go
-func allowedByRoles(enf *enforcer.Enforcer, roles []string, obj, act string) (bool, error) {
-	for _, role := range roles { // 例如 "zamloan/credit_auditor"
-		ok, err := enf.Enforce(role, obj, act)
-		if err != nil {
-			return false, fmt.Errorf("enforce role %s: %w", role, err)
-		}
-		if ok {
-			return true, nil
-		}
+func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj, act string) (bool, error) {
+	subjects := make([]enforcer.Subject, 0, len(roleNames))
+	for _, name := range roleNames { // 例如 credit_auditor，不含组织
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name})
 	}
-	return false, nil
+	ok, err := enf.EnforceAny(subjects, obj, act)
+	if err != nil {
+		return false, fmt.Errorf("enforce roles: %w", err)
+	}
+	return ok, nil
 }
 ```
 

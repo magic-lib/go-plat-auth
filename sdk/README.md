@@ -104,7 +104,9 @@ Casdoor 中的 Webhook 配置：
 - Casdoor 每 30 秒轮询投递一次 Webhook，所以改动后一般 30 秒内生效（本机实测 12.5 秒、29.9 秒）。
 - Redis Pub/Sub 不保证送达（服务重启、断线期间的消息会丢），enforcer 每 60 秒的版本核对是兜底。
 
-判定时 subject 是 Casdoor 用户 ID（`组织/用户名`），object 是请求路径，action 是 HTTP 方法；
+判定时 subject 是 Casdoor 用户 ID（`组织/用户名`），object 是请求路径，action 是 HTTP 方法。
+自己调用判定时用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, obj, act)`，
+组织和名称分开传入，由 SDK 拼接并校验（为空、带 `/`、首尾空格返回 `enforcer.ErrInvalidSubject`）；按多个角色判定用 `enf.EnforceAny`。
 权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
 
 ## 检查
