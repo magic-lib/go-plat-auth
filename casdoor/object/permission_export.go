@@ -101,6 +101,13 @@ func GetPermissionPolicies(owner string, domain string, modelId string) (*Permis
 		res.GroupingPolicies = append(res.GroupingPolicies, append([]string{}, rule...))
 	}
 
+	// 角色 ID 加 role: 前缀，与用户区分；有同名用户时报错
+	roleIds, err := getExportRoleIds(owner, res.GroupingPolicies)
+	if err != nil {
+		return nil, err
+	}
+	prefixExportRoles(res.Policies, res.GroupingPolicies, roleIds)
+
 	sortRules(res.Policies)
 	sortRules(res.GroupingPolicies)
 	res.Version = getPermissionPoliciesVersion(res)

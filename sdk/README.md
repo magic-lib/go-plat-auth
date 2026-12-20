@@ -105,9 +105,10 @@ Casdoor 中的 Webhook 配置：
 - Casdoor 每 30 秒轮询投递一次 Webhook，所以改动后一般 30 秒内生效（本机实测 12.5 秒、29.9 秒）。
 - Redis Pub/Sub 不保证送达（服务重启、断线期间的消息会丢），enforcer 每 60 秒的版本核对是兜底。
 
-判定时 subject 是 Casdoor 用户 ID（`组织/用户名`），object 是请求路径，action 是 HTTP 方法。
+判定时 subject 是用户 ID（`组织/用户名`）或角色 ID（`role:组织/角色名`，导出时加前缀，避免与同名用户混淆），object 是请求路径，action 是 HTTP 方法。
 自己调用判定时用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, obj, act)`，
-组织和名称分开传入，由 SDK 拼接并校验（为空、带 `/`、首尾空格返回 `enforcer.ErrInvalidSubject`）；按多个角色判定用 `enf.EnforceAny`。
+按角色判定加 `Kind: enforcer.KindRole`；组织和名称分开传入，由 SDK 拼接并校验（为空、带 `/`、首尾空格、类型未知返回 `enforcer.ErrInvalidSubject`）；
+按多个角色判定用 `enf.EnforceAny`。
 权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
 
 ## 菜单过滤
@@ -117,6 +118,7 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 // res.Tree 可见的菜单树（Granted=false 表示只是容器），res.Codes 有权限的编码
 ```
 
+启动时调用 `menu.Register(ctx, cli, domain, tree)` 把菜单树登记到 Casdoor，权限页资源类型选「菜单」即可下拉选择编码。
 菜单用单独的域和 `rbac-dom-code` 模型，动作默认 `view`。需要区分「明确拒绝」和「没有配置」时，
 可直接用 `enf.DecideSubject` 返回的 `enforcer.DecisionAllow` / `DecisionDeny` / `DecisionNone`。详见仓库根目录 README「菜单权限」一节。
 

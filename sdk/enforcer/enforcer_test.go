@@ -63,13 +63,13 @@ func (f *fakeSource) callCount() int {
 }
 
 func creditPolicies(version string, members ...string) *client.PermissionPolicies {
-	g := [][]string{{"zamloan/credit_leader", "zamloan/credit_auditor", "credit"}}
+	g := [][]string{{"role:zamloan/credit_leader", "role:zamloan/credit_auditor", "credit"}}
 	for _, m := range members {
-		g = append(g, []string{m, "zamloan/credit_auditor", "credit"})
+		g = append(g, []string{m, "role:zamloan/credit_auditor", "credit"})
 	}
 	return &client.PermissionPolicies{
 		ModelText:        testModel,
-		Policies:         [][]string{{"zamloan/credit_auditor", "credit", "/api/credit/*", "GET", "allow", "zamloan/perm-credit"}},
+		Policies:         [][]string{{"role:zamloan/credit_auditor", "credit", "/api/credit/*", "GET", "allow", "zamloan/perm-credit"}},
 		GroupingPolicies: g,
 		Version:          version,
 	}
@@ -105,7 +105,7 @@ func TestEnforceBeforeLoad(t *testing.T) {
 
 func TestLoadAndEnforce(t *testing.T) {
 	src := &fakeSource{policies: creditPolicies("v1", "zamloan/alice", "zamloan/carol")}
-	src.policies.GroupingPolicies = append(src.policies.GroupingPolicies, []string{"zamloan/dave", "zamloan/credit_leader", "credit"})
+	src.policies.GroupingPolicies = append(src.policies.GroupingPolicies, []string{"zamloan/dave", "role:zamloan/credit_leader", "credit"})
 	e, _ := New(src, Config{Domain: "credit"})
 	if err := e.Load(context.Background()); err != nil {
 		t.Fatal(err)

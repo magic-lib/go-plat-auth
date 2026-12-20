@@ -258,7 +258,7 @@ mux.Handle("/casdoor/webhook", relay) // 这个路径不要挂鉴权中间件，
 |---|---|---|
 | Casdoor 里维护 | 用户、角色成员、角色权限 | 只有角色和角色权限 |
 | 本服务维护 | 登录 | 登录 + 用户拥有哪些角色 |
-| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名}` |
+| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名, Kind: enforcer.KindRole}` |
 | 优点 | 谁有什么权限都在管理端统一查看和调整 | 不用同步用户，接入最快 |
 | 代价 | 需要把用户同步到 Casdoor（新增、改名、离职） | 「谁是什么角色」分散在各服务中，管理端看不到 |
 
@@ -297,13 +297,13 @@ func authorize(enf *enforcer.Enforcer, org string) func(http.Handler) http.Handl
 **做法 B：角色由本服务管理，Casdoor 只管「角色能做什么」**
 
 Casdoor 里只建角色和权限，不放本服务的用户。本服务记录用户拥有的角色，判定时用 `EnforceAny` 逐个角色询问，任一角色允许即通过
-（Casbin 中角色等于其自身，子角色继承同样生效，已实测）：
+（Casbin 中角色等于其自身，子角色继承同样生效，已实测）。按角色判定必须带 `Kind: enforcer.KindRole`，见下方「用户和角色的区分」：
 
 ```go
 func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj, act string) (bool, error) {
 	subjects := make([]enforcer.Subject, 0, len(roleNames))
 	for _, name := range roleNames { // 例如 credit_auditor，不含组织
-		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name})
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name, Kind: enforcer.KindRole})
 	}
 	ok, err := enf.EnforceAny(subjects, obj, act)
 	if err != nil {
@@ -312,6 +312,19 @@ func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj,
 	return ok, nil
 }
 ```
+
+**用户和角色的区分**
+
+`enforcer.Subject` 用 `Kind` 区分用户和角色，不填时按用户处理：
+
+```go
+enforcer.Subject{Organization: "zamloan", Name: "alice"}                                   // 用户
+enforcer.Subject{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole} // 角色
+```
+
+Casdoor 里用户和角色的 ID 格式相同（`组织/名称`），如果直接用这个 ID 判定，一个与角色同名的用户会被当成角色本身，拿到它的全部权限。
+所以导出策略时角色 ID 统一加 `role:` 前缀（`role:zamloan/credit_auditor`），用户保持 `zamloan/alice`，SDK 按 `Kind` 拼出对应的 ID，
+同名的用户和角色互不影响。另外 Casdoor 也禁止同一组织里用户名和角色名相同（新建、改名都会检查）；万一已有重名数据，导出接口会报错，要先改名。
 
 注意：做法 B 下配置了「拒绝」效果的权限只对命中的那个角色生效，不会否决用户的其他角色；需要拒绝优先时用做法 A。
 
@@ -336,7 +349,12 @@ tree := []*menu.Item{ // 也可以从配置或数据库读出来
     }},
 }
 
-// 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名
+// 启动时把菜单树登记到 Casdoor，权限页的资源类型选「菜单」后可以直接下拉选择编码
+if _, err := menu.Register(ctx, cli, "credit-menu", tree); err != nil {
+    log.Printf("登记菜单失败（不影响鉴权，只影响权限页下拉）: %v", err)
+}
+
+// 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名，并加 Kind: enforcer.KindRole
 res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: user.Name}}, tree, menu.Options{})
 // res.Tree：可见的菜单树，直接返回给前端渲染
 // res.Codes：有权限的编码列表，前端用来控制按钮
@@ -352,6 +370,185 @@ res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Na
 | 传入多个主体 | 任一主体能看就可见；某个主体的拒绝不影响其他主体 |
 
 `Filter` 不修改传入的树，`Extra` 里的业务字段原样带回。判定在本地内存进行，几百个节点也只要几毫秒。
+
+#### 菜单节点和编码
+
+`menu.Item` 的字段：
+
+| 字段 | 说明 |
+|---|---|
+| `Code` | 菜单编码，**必填且整棵树内唯一**，权限按它配置；不能是 `*`（代表全部） |
+| `Name` | 显示名称，权限页下拉里显示的就是它 |
+| `Path`、`Icon` | 前端路由和图标，只给前端用，不参与判定，也不登记到 Casdoor |
+| `Extra` | 业务系统自己的字段（排序、类型等），过滤时原样带回 |
+| `Children` | 子菜单、按钮 |
+| `Granted` | 只在过滤结果里有：`false` 表示本身没权限，只是因为子菜单可见才显示的容器 |
+
+编码就是一个字符串，菜单模型 `rbac-dom-code` 做精确匹配，所以既可以用 `menu:credit:list` 这种编码，也可以**直接用路由地址**。建议：
+
+| 节点 | 编码 | 例子 |
+|---|---|---|
+| 叶子菜单 | 路由地址（前端拿 `codes` 直接做路由守卫，不用再维护对照表），或 `menu:` 编码 | `/credit/list` 或 `menu:credit:list` |
+| 目录（只用来展开子菜单） | 路由前缀或 `menu:` 编码 | `/credit` 或 `menu:credit` |
+| 按钮 | 没有路由，只能用编码 | `btn:credit:approve` |
+
+用路由地址当编码时注意：
+
+- 前端改了路由，编码跟着变，已配置的权限会变成「已失效」，要在权限页重新选；路由经常变动的话还是用 `menu:` 编码，路由放在 `Path` 里。
+- 带参数的详情页（如 `/order/:id`）不要登记成菜单，它的访问控制交给接口权限。
+- 同一个路由在两处菜单出现时，编码会重复导致登记失败，其中一处要换编码。
+- 菜单权限必须用 `rbac-dom-code`：`rbac-dom` 是 keyMatch2，路由里的 `*`、`:id` 会被当成通配符。
+- 菜单要用单独的域（如 `credit-menu`），不要和接口权限的域（`credit`）混用，否则接口的通配规则（如 `/credit/*`）可能连带授权菜单。
+
+#### 按人还是按角色查
+
+`menu.Filter` 的主体是 `enforcer.Subject`：
+
+```go
+type Subject struct {
+	Organization string // 组织名，例如 zamloan
+	Name         string // 用户名或角色名，只填名称，不要自己拼「组织/名称」
+	Kind         Kind   // 不填是用户（enforcer.KindUser）；按角色查填 enforcer.KindRole
+}
+```
+
+```go
+// 按人查：他所属的角色、子角色都会算进去（「我的菜单」接口用这个）
+menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: "alice"}}, tree, menu.Options{})
+
+// 按角色查：管理后台预览「这个角色能看到什么」
+menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole}}, tree, menu.Options{})
+
+// 本服务自己管理用户的角色（做法 B）：把他的角色都传进去，菜单合并
+menu.Filter(menuEnf, []enforcer.Subject{
+	{Organization: "zamloan", Name: "credit_auditor", Kind: enforcer.KindRole},
+	{Organization: "zamloan", Name: "order_viewer", Kind: enforcer.KindRole},
+}, tree, menu.Options{})
+```
+
+组织或名称为空、带 `/`、首尾有空格时返回 `enforcer.ErrInvalidSubject`。`menu.Options.Action` 默认是 `view`，与权限页「查看」一致，一般不用改。
+
+**多个角色怎么传**：每个角色一个 `Subject`，放进同一个切片。角色名通常存在本服务的数据库里，转换一下即可：
+
+```go
+func roleSubjects(org string, roleNames []string) []enforcer.Subject {
+	subjects := make([]enforcer.Subject, 0, len(roleNames))
+	for _, name := range roleNames { // 只放角色名，例如 credit_auditor，不含组织
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name, Kind: enforcer.KindRole})
+	}
+	return subjects
+}
+
+res, err := menu.Filter(menuEnf, roleSubjects("zamloan", user.Roles), tree, menu.Options{}) // 菜单
+ok, err := enf.EnforceAny(roleSubjects("zamloan", user.Roles), r.URL.Path, r.Method)       // 接口
+```
+
+| 情况 | 结果 |
+|---|---|
+| 任一角色能看 | 可见，各角色的菜单合并 |
+| 某个角色拒绝了某个菜单 | 只对这个角色生效，其他角色允许的照样可见 |
+| 切片为空 | 什么都看不到 |
+| 某个角色名不合法（空、带 `/`、首尾空格） | 整个调用返回 `enforcer.ErrInvalidSubject` |
+| 角色在 Casdoor 里不存在 | 不报错，这个角色没有任何权限 |
+
+只有角色由本服务自己管理（第 7 节的做法 B）时才需要传多个角色。用户已经在 Casdoor 里分配了角色（做法 A）时，
+**只传用户本人一个 `Subject`**，他属于哪些角色、子角色由 SDK 自动算进去。
+
+#### 示例：不同角色看到不同的菜单
+
+**第 1 步：业务系统维护完整的菜单树**，每个节点一个唯一编码：
+
+```text
+信审 menu:credit
+├─ 信审列表 menu:credit:list
+├─ 导出 menu:credit:export
+└─ 审批按钮 btn:credit:approve
+订单 menu:order
+├─ 订单列表 menu:order:list
+└─ 退款 menu:order:refund
+```
+
+**第 2 步：Casdoor 里给每个角色配能看的编码**。「Casbin 权限管理 → 权限」，域都填 `credit-menu`，模型都选 `rbac-dom-code`，
+资源类型选「**菜单**」，资源从下拉里选（显示为「信审 / 信审列表（menu:credit:list）」，可按名称或编码搜索；第一项「全部」即 `*`），
+动作选「查看」；再在「角色」里把人加进角色（一个人可以属于多个角色，菜单合并）。
+
+下拉里的编码来自业务系统启动时的 `menu.Register`：先启动一次业务系统，Casdoor 里才有可选的菜单。
+下拉不能手输；业务系统删掉的编码，已配置的权限里会标「已失效」，照常生效，需要管理员手动移除。
+
+| 角色 | 资源（菜单编码） | 效果 |
+|---|---|---|
+| 信审员 `credit_auditor` | `menu:credit:list` | 允许 |
+| 信审主管 `credit_leader` | `menu:credit`（整个信审模块） | 允许 |
+| 订单专员 `order_viewer` | `menu:order` | 允许 |
+| 订单专员 `order_viewer` | `menu:order:refund` | 拒绝 |
+| 超级管理员 `super_admin` | `*` | 允许 |
+
+**第 3 步：业务系统提供「我的菜单」接口**，挂在登录校验中间件后面，前端登录后调用一次：
+
+```go
+// GET /api/my/menus
+func MyMenus(w http.ResponseWriter, r *http.Request) {
+    claims, ok := middleware.ClaimsFromContext(r.Context()) // 当前登录用户
+    if !ok {
+        http.Error(w, "unauthorized", http.StatusUnauthorized)
+        return
+    }
+    res, err := menu.Filter(menuEnf,
+        []enforcer.Subject{{Organization: claims.Owner, Name: claims.Name}},
+        menuTree, menu.Options{})
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusInternalServerError)
+        return
+    }
+    w.Header().Set("Content-Type", "application/json")
+    _ = json.NewEncoder(w).Encode(map[string]any{"menus": res.Tree, "codes": res.Codes})
+}
+```
+
+只传用户本人即可，他属于哪些角色、角色的子角色，SDK 会自动算进去。
+
+**结果：同一个接口，不同的人拿到不同的菜单**
+
+| 登录的人 | 看到的菜单 |
+|---|---|
+| 信审员 | 信审（容器）→ 信审列表 |
+| 信审主管 | 信审 → 信审列表、导出、审批按钮 |
+| 订单专员 | 订单 → 订单列表（退款被拒绝，看不到） |
+| 既是信审员又是订单专员 | 以上两份合并 |
+| 超级管理员 | 全部 |
+
+前端用法：`menus` 渲染侧边栏；`codes` 控制按钮显示（例如有 `btn:credit:approve` 才显示审批按钮）；
+路由守卫也用 `codes` 判断，防止直接输入地址访问。管理后台要「预览某个角色能看到什么」时，`Subject` 的 `Name` 填角色名，`Kind` 填 `enforcer.KindRole`。
+
+注意：
+
+- **菜单隐藏不等于安全**：菜单只决定看不看得见，后端接口仍要用接口域（如 `credit`）的权限鉴权，否则绕过页面直接调接口照样能操作。
+  所以每个角色一般配两套权限：菜单编码一套，对应的接口路径一套。
+- 改了角色的菜单权限后，部署了变更通知中转一般 30 秒内生效，最长 60 秒；前端要重新调用「我的菜单」（刷新页面或重新登录）才能看到新菜单。
+
+### 9. 性能：判定不远程查询
+
+SDK 判定时**不访问 Casdoor**，每个请求、每个人的判定都在本服务内存里完成。远程调用只有三种：
+
+| 什么时候 | 做什么 | 频率 |
+|---|---|---|
+| 服务启动 | `Load` 拉一次本组织、本域的全部规则（所有角色权限和成员关系），加载到内存里的 casbin | 一次 |
+| 定期核对 | 带上当前版本号问一次 Casdoor；没变化时只返回 `notModified`，不传规则 | 默认每 60 秒一次，整个服务一个定时器，与用户数无关 |
+| 收到变更通知 | Casdoor 改了权限 → Webhook → Redis → 本服务立即重新拉取 | 只在管理员改配置时 |
+
+每个请求在本地做的事：
+
+- 登录校验：用配置的 Casdoor 证书在本地验 JWT 签名，不调 Casdoor；
+- 接口鉴权、菜单过滤：在内存里的 casbin 上判定。菜单过滤是每个节点、每个主体各判定一次，几百个节点也只要几毫秒。
+
+所以 1 个人和 1 万个人访问，Casdoor 的压力一样。需要注意：
+
+- **改权限有延迟**：部署了变更通知一般 30 秒内生效，没部署最长 60 秒；可以用 `enforcer.Config.RefreshInterval` 调短核对间隔。
+- **Casdoor 不可用时**：已加载的规则继续使用，判定不受影响，只是新的权限改动暂不生效；拉取失败不会清掉旧规则。
+  但**服务启动时必须成功 `Load` 一次**，否则判定返回 `enforcer.ErrNotLoaded`。
+- **重新加载**：先用新规则建好一个新的 casbin，再整体替换旧的；替换前的判定用旧规则，不会读到一半新一半旧的规则。
+- **内存**：规则条数大约是「权限 × 资源 × 动作 × 域」加上成员关系条数。几千个用户、几百个菜单是几万条短字符串，几 MB 内存；
+  规则多到几十万条时重新加载会变慢，但只在规则有变化时发生。
 
 ## 三、管理端配置（Casdoor 界面）
 
@@ -439,7 +636,7 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 | 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
 | 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
 | 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
-| 资源类型 | **必须选「自定义」** | 自定义 |
+| 资源类型 | 接口权限选「**自定义**」；菜单权限选「**菜单**」（见上文「菜单权限」） | 自定义 |
 | 资源 | 输入后按回车，可填多个 | `/api/credit/*` |
 | 动作 | 手动输入后按回车，可填多个；HTTP 方法要**大写** | `GET` |
 | 效果 | 允许 / 拒绝 | 允许 |

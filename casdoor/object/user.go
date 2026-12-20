@@ -986,6 +986,14 @@ func UpdateUser(id string, user *User, columns []string, isAdmin bool) (bool, er
 		return false, fmt.Errorf("the user: %s is not found", id)
 	}
 
+	// go-plat-auth：改名后的用户名不能与同组织的角色名相同
+	if user.Name != "" && user.Name != oldUser.Name {
+		err = checkUserNameNotRole(owner, user.Name)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	// Auto-upgrade guest users when they update their username or password
 	if oldUser.Tag == "guest-user" {
 		// Check if username is being changed from the generated guest username
@@ -1288,6 +1296,12 @@ func AddUser(user *User, lang string) (bool, error) {
 	isUsernameLowered := conf.GetConfigBool("isUsernameLowered")
 	if isUsernameLowered {
 		user.Name = strings.ToLower(user.Name)
+	}
+
+	// go-plat-auth：用户名不能与同组织的角色名相同
+	err = checkUserNameNotRole(user.Owner, user.Name)
+	if err != nil {
+		return false, err
 	}
 
 	affected, err := ormer.Engine.Insert(user)

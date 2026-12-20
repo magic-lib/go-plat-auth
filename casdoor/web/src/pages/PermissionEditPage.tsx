@@ -18,6 +18,7 @@ import {
 } from "@/hooks/use-options";
 import * as AdapterBackend from "@/backend/AdapterBackend";
 import * as AgentBackend from "@/backend/AgentBackend";
+import * as MenuItemBackend from "@/backend/MenuItemBackend";
 import * as ModelBackend from "@/backend/ModelBackend";
 import * as PermissionBackend from "@/backend/PermissionBackend";
 import * as ServerBackend from "@/backend/ServerBackend";
@@ -56,6 +57,7 @@ export default function PermissionEditPage() {
   const [adapters, setAdapters] = React.useState<any[]>([]);
   const [servers, setServers] = React.useState<any[]>([]);
   const [agents, setAgents] = React.useState<any[]>([]);
+  const [menuItems, setMenuItems] = React.useState<any[]>([]);
 
   React.useEffect(() => {
     if (!organizationName) {
@@ -81,6 +83,11 @@ export default function PermissionEditPage() {
         setAgents(res.data ?? []);
       }
     });
+    MenuItemBackend.getMenuItems(organizationName).then((res: any) => {
+      if (res.status === "ok") {
+        setMenuItems(res.data ?? []);
+      }
+    });
   }, [organizationName]);
 
   /** "<server>/<tool>" of the MCP servers of the organization, with "*" for all tools of a server */
@@ -95,6 +102,46 @@ export default function PermissionEditPage() {
     return options;
   };
   const isMcpTool = (ctx: any) => ctx.record.resourceType === "MCP tool";
+  const isMenu = (ctx: any) => ctx.record.resourceType === "Menu";
+
+  /** go-plat-auth: the menu codes registered for the domains of the permission, labelled with their path in the menu tree */
+  const menuOptions = (ctx: any) => {
+    const domains: string[] = ctx.record.domains ?? [];
+    const items = menuItems.filter((item) => domains.length === 0 || domains.includes(item.domain));
+    const byCode = new Map<string, any>();
+    for (const item of items) {
+      byCode.set(`${item.domain}/${item.code}`, item);
+    }
+    const pathOf = (item: any) => {
+      const names = [item.name || item.code];
+      let parent = byCode.get(`${item.domain}/${item.parentCode}`);
+      for (let depth = 0; parent && depth < 20; depth++) {
+        names.unshift(parent.name || parent.code);
+        parent = byCode.get(`${parent.domain}/${parent.parentCode}`);
+      }
+      return names.join(" / ");
+    };
+    const showDomain = new Set(items.map((item) => item.domain)).size > 1;
+    // keywords: the menu names are searchable, not only the codes
+    const options: {value: string; label: string; keywords?: string}[] = [{value: "*", label: i18next.t("general:All")}];
+    const seen = new Set<string>(["*"]);
+    for (const item of items) {
+      if (seen.has(item.code)) {
+        continue;
+      }
+      seen.add(item.code);
+      const label = `${showDomain ? `[${item.domain}] ` : ""}${pathOf(item)} (${item.code})`;
+      options.push({value: item.code, label, keywords: label});
+    }
+    // codes the permission already has but no business system registers any more stay visible, so that they can be removed
+    for (const code of ctx.record.resources ?? []) {
+      if (!seen.has(code)) {
+        seen.add(code);
+        options.push({value: code, label: `${code} (${i18next.t("permission:Not registered")})`});
+      }
+    }
+    return options;
+  };
 
   const toIdOptions = (items: any[]) =>
     items.map((item) => ({value: `${item.owner}/${item.name}`, label: `${item.owner}/${item.name}`}));
@@ -165,7 +212,7 @@ export default function PermissionEditPage() {
       options: (ctx) =>
         ctx.record.resourceType === "API"
           ? Setting.getApiPaths().map((path: string) => ({value: path, label: path}))
-          : isMcpTool(ctx) ? mcpToolOptions() : [{value: "*", label: i18next.t("general:All")}, ...applications],
+          : isMcpTool(ctx) ? mcpToolOptions() : isMenu(ctx) ? menuOptions(ctx) : [{value: "*", label: i18next.t("general:All")}, ...applications],
     },
     {
       type: "multiselect",
@@ -173,7 +220,9 @@ export default function PermissionEditPage() {
       labelKey: "permission:Actions",
       creatable: (ctx) => ctx.record.resourceType === "Custom",
       options: (ctx) =>
-        enumOptions(ctx.record.resourceType === "API" ? PERMISSION_API_ACTIONS : isMcpTool(ctx) ? PERMISSION_MCP_ACTIONS : PERMISSION_ACTIONS),
+        isMenu(ctx)
+          ? [{value: "view", label: i18next.t("permission:View")}, {value: "*", label: i18next.t("general:All")}]
+          : enumOptions(ctx.record.resourceType === "API" ? PERMISSION_API_ACTIONS : isMcpTool(ctx) ? PERMISSION_MCP_ACTIONS : PERMISSION_ACTIONS),
     },
     {
       type: "custom",

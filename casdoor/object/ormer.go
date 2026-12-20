@@ -411,6 +411,11 @@ func (a *Ormer) createTable() {
 		panic(err)
 	}
 
+	err = a.sync(new(MenuItem))
+	if err != nil {
+		panic(err)
+	}
+
 	err = a.sync(new(Adapter))
 	if err != nil {
 		panic(err)

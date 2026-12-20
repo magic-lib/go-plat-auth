@@ -91,6 +91,8 @@ export const PERMISSION_RESOURCE_TYPES: EnumMap = {
   "Custom": {i18nKey: "general:Custom"},
   "API": {i18nKey: "API"},
   "MCP tool": {i18nKey: "permission:MCP tool"},
+  // go-plat-auth：菜单/按钮编码，从业务系统登记的清单中选择
+  "Menu": {i18nKey: "permission:Menu"},
 };
 
 /** an "MCP tool" permission lets its users and agents call the tool through the MCP gateway */
