@@ -16,3 +16,7 @@ bin/
 
 # 前端依赖（casdoor/web）
 node_modules/
+
+# 正式部署（deploy/prod）：配置含密码，日志为运行产物
+deploy/prod/app.conf
+deploy/prod/logs/

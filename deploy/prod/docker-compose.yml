@@ -1,0 +1,26 @@
+# 正式部署：Casdoor 单服务，连接已有的 MySQL，挂载完整的 app.conf。
+# 使用前：cp app.conf.example app.conf 并按注释修改（app.conf 含数据库密码，已被 .gitignore 忽略，不要提交）。
+# 镜像名放在同目录的 .env：CASDOOR_IMAGE=<镜像仓库>/go-plat-auth/casdoor:<tag>
+name: go-plat-auth
+
+services:
+  casdoor:
+    image: ${CASDOOR_IMAGE:?请在 .env 中设置 CASDOOR_IMAGE}
+    # --createDatabase=true：启动时执行 CREATE DATABASE IF NOT EXISTS。
+    # 库已由 DBA 建好、账号只有该库权限时去掉这一行，否则会因没有建库权限而启动失败。
+    command: ["--createDatabase=true"]
+    volumes:
+      # 只挂载单个文件，不要挂载整个 /conf 目录
+      - ./app.conf:/conf/app.conf:ro
+      # 预置模型和菜单设置，由 app.conf 的 initDataFile 指向；服务器上没有仓库时，把 deploy/init_data.json 复制到本目录并改成 ./init_data.json
+      - ../init_data.json:/conf/init_data.json:ro
+      # 日志：容器以 uid 1000 运行，宿主机目录需要 chown 1000
+      - ./logs:/logs
+    ports:
+      - "${CASDOOR_PORT:-8000}:8000"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"

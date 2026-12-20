@@ -61,21 +61,88 @@ docker push <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122001
 Casdoor 需要一个独立的 MySQL 库（默认库名 `casdoor`）。首次启动加 `--createDatabase=true` 会自动建库建表；
 也可以由 DBA 先建好空库，再用只有该库权限的账号连接。
 
-### 3. 运行
+### 3. 配置与运行
 
-配置项都可以用**同名环境变量**覆盖 `conf/app.conf`，密码类配置也可以用 `<配置名>_FILE` 指向文件（便于挂载密钥）。
+**配置怎么读**：镜像工作目录是 `/`，配置文件在容器内的 `/conf/app.conf`，容器以 uid 1000 运行。每个配置项按以下顺序取值：
 
-| 环境变量 | 说明 |
+1. 同名环境变量，例如 `dataSourceName`；
+2. `<配置名>_FILE` 环境变量指向的文件内容（适合放密码，例如 `dataSourceName_FILE=/run/secrets/dsn`）；
+3. `/conf/app.conf` 里的值。
+
+例外：`runmode`、`copyrequestbody` 等 **Beego 框架自身的设置只从 `app.conf` 读**（环境变量只能覆盖 `httpport`、`appname`）。
+例如只设环境变量 `runmode=prod` 时，Casdoor 自己的逻辑按 prod 处理，但框架仍是镜像自带 `app.conf` 里的 `dev`，会开放 `/swagger` 接口文档。
+所以正式部署要**挂载完整的 `app.conf`**。不要用 `BEEGO_RUNMODE` 环境变量，它会让框架改读 `conf/prod.app.conf`。
+
+主要配置项：
+
+| 配置 | 说明 |
 |---|---|
+| `runmode` | `prod`（只能在 `app.conf` 里改） |
 | `driverName` | `mysql` |
-| `dataSourceName` | `用户:密码@tcp(主机:3306)/`（结尾的 `/` 不能少，库名单独配置） |
+| `dataSourceName` | `用户:密码@tcp(主机:3306)/`（结尾的 `/` 不能少，库名单独配置）；建议用只有 casdoor 库权限的账号 |
 | `dbName` | 库名，例如 `casdoor` |
 | `origin` | **Casdoor 对外访问地址**，例如 `https://auth.example.com`。决定 JWT 中的 `iss`、OAuth 回调和发现文档地址，必须配置且与浏览器访问的地址一致 |
-| `initAdminPassword` | 首次启动时 `built-in/admin` 的初始密码；不设置则为默认弱密码，生产环境必须设置并在首次登录后修改 |
-| `runmode` | `prod` |
+| `initAdminPassword` | 首次建库时 `built-in/admin` 的初始密码；不设置则为默认弱密码，必须设置随机密码并在首次登录后修改 |
+| `initDataFile`、`initDataMerge` | 启动时导入 `deploy/init_data.json`（预置模型和菜单设置），合并模式只补充和覆盖文件里写到的内容 |
+| `redisEndpoint` | 多副本部署时填写，共享登录会话 |
+| `socks5Proxy` | 上游默认 `127.0.0.1:10808`，服务器没有代理时置空 |
 | `httpport` | 监听端口，默认 8000 |
 
-参考 `deploy/p0/docker-compose.yml`（本机验证用，端口只绑定 127.0.0.1）：
+**正式部署：挂载完整的 app.conf**
+
+`deploy/prod/` 下是正式部署用的文件：
+
+| 文件 | 说明 |
+|---|---|
+| `docker-compose.yml` | 只有 Casdoor，连接已有的 MySQL；挂载 `app.conf`、`init_data.json` 和日志目录 |
+| `app.conf.example` | 配置模板：基于 `casdoor/conf/app.conf`，已改好 `runmode = prod`、关闭代理、日志保留 30 天、启用 `init_data.json`；带 `<>` 的项要填 |
+
+```bash
+cd deploy/prod
+cp app.conf.example app.conf          # 填 dataSourceName、origin、initAdminPassword；app.conf 已被 git 忽略，不要提交
+chmod 600 app.conf
+mkdir -p logs && sudo chown 1000 logs # 容器以 uid 1000 写日志
+echo 'CASDOOR_IMAGE=<镜像仓库>/go-plat-auth/casdoor:v1.0.2026122101' > .env
+docker compose up -d
+docker compose ps                     # 状态为 healthy 即启动完成（镜像自带 /api/health 健康检查）
+```
+
+`docker-compose.yml` 的核心部分：
+
+```yaml
+services:
+  casdoor:
+    image: ${CASDOOR_IMAGE:?请在 .env 中设置 CASDOOR_IMAGE}
+    command: ["--createDatabase=true"]               # 库已由 DBA 建好、账号没有建库权限时去掉
+    volumes:
+      - ./app.conf:/conf/app.conf:ro                 # 只挂载单个文件，不要挂载整个 /conf 目录
+      - ../init_data.json:/conf/init_data.json:ro    # 服务器上没有仓库时，把 init_data.json 复制到本目录并改成 ./init_data.json
+      - ./logs:/logs                                 # 日志在 logs/casdoor.log
+    ports:
+      - "${CASDOOR_PORT:-8000}:8000"
+    restart: unless-stopped
+```
+
+用 `docker run` 时挂载方式相同：
+
+```bash
+docker run -d --name casdoor --restart unless-stopped -p 8000:8000 \
+  -v /data/casdoor/app.conf:/conf/app.conf:ro \
+  -v /data/casdoor/init_data.json:/conf/init_data.json:ro \
+  -v /data/casdoor/logs:/logs \
+  <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122101 --createDatabase=true
+```
+
+注意：
+
+- **只挂载 `app.conf` 单个文件**。挂载整个 `/conf` 目录会把镜像里的其他文件一起盖掉。挂载的文件要让 uid 1000 能读。
+- 不想把数据库密码写进 `app.conf` 时，`app.conf` 里留空，用环境变量 `dataSourceName_FILE` 指向密钥文件（环境变量优先于 `app.conf`）。
+- 合并上游 Casdoor 后，对照 `casdoor/conf/app.conf` 看有没有新增配置项，同步到 `app.conf.example`。
+
+本机验证（2026-12-21）：用 `deploy/prod` 的 compose 挂载 `app.conf` 启动，健康检查通过；发现文档的 `issuer` 是挂载文件里的 `origin`；
+`/swagger` 不再提供接口文档（prod 生效）；日志写到宿主机的 `logs/casdoor.log`。
+
+**本机验证环境：`deploy/p0`**（自带 MySQL，端口只绑定 127.0.0.1，用环境变量配置，框架为 dev 模式，只用于本机试用）：
 
 ```bash
 cd deploy/p0
@@ -89,9 +156,9 @@ CASDOOR_IMAGE=go-plat-auth/casdoor:dev docker compose up -d
 
 上线注意：
 - 前面放 HTTPS 反向代理，`origin` 填 HTTPS 地址；健康检查 `GET /api/health`。
-- 多副本部署时共用同一个数据库。
+- 多副本部署时共用同一个数据库，并配置 `redisEndpoint`。
 - Casdoor 每 30 秒轮询投递一次 Webhook，权限变更一般 30 秒内通知到各系统。
-- 默认密码、证书私钥、ClientSecret 等不写进仓库和镜像，用环境变量或密钥文件注入。
+- 默认密码、证书私钥、ClientSecret 等不写进仓库和镜像，用挂载的 `app.conf`（不提交）或密钥文件注入。
 
 ### 4. 部署变更通知中转（可选，建议）
 
