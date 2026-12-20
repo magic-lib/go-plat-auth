@@ -13,6 +13,7 @@ go get github.com/magic-lib/go-plat-auth/sdk
 | `casdoorauth` | 用 Casdoor 证书校验 access token：签名、过期时间、iss、aud、令牌类型 |
 | `middleware` | net/http 中间件：401 未登录或令牌无效，403 无权限，500 判定出错；`GoZero()` 转成 go-zero 中间件 |
 | `notify` | 权限变更通知：`NewWebhookHandler` 接收 Casdoor Webhook 并发布到 Redis，`Start` 订阅后回调（通常是 `enf.Notify`） |
+| `menu` | 按人或角色过滤菜单树：授权父菜单即授权子树，只授权子菜单时父菜单作为容器显示，拒绝优先；同时返回有权限的编码（用于按钮） |
 | `notify/redisv8`、`notify/redisv9` | 把 go-redis v8 / v9 客户端适配为 `notify.Publisher`、`notify.Subscriber` |
 
 ## 用法
@@ -108,6 +109,16 @@ Casdoor 中的 Webhook 配置：
 自己调用判定时用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, obj, act)`，
 组织和名称分开传入，由 SDK 拼接并校验（为空、带 `/`、首尾空格返回 `enforcer.ErrInvalidSubject`）；按多个角色判定用 `enf.EnforceAny`。
 权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
+
+## 菜单过滤
+
+```go
+res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: "alice"}}, tree, menu.Options{})
+// res.Tree 可见的菜单树（Granted=false 表示只是容器），res.Codes 有权限的编码
+```
+
+菜单用单独的域和 `rbac-dom-code` 模型，动作默认 `view`。需要区分「明确拒绝」和「没有配置」时，
+可直接用 `enf.DecideSubject` 返回的 `enforcer.DecisionAllow` / `DecisionDeny` / `DecisionNone`。详见仓库根目录 README「菜单权限」一节。
 
 ## 检查
 

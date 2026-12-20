@@ -320,6 +320,39 @@ func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj,
 
 ---
 
+### 8. 菜单权限：按人或角色查询可见的菜单树
+
+菜单树（编码、名称、路由、图标、子菜单）由业务系统自己维护；Casdoor 只配「哪个角色能看哪个菜单编码」。
+菜单用单独的域（如 `credit-menu`）和 `rbac-dom-code` 模型，动作统一填 `view`，所以业务系统里要另建一个 enforcer：
+
+```go
+menuEnf, err := enforcer.New(cli, enforcer.Config{Domain: "credit-menu"})
+// Load、Start、变更通知与接口鉴权的 enforcer 相同
+
+tree := []*menu.Item{ // 也可以从配置或数据库读出来
+    {Code: "menu:credit", Name: "信审", Path: "/credit", Children: []*menu.Item{
+        {Code: "menu:credit:list", Name: "信审列表", Path: "/credit/list"},
+        {Code: "btn:credit:approve", Name: "审批", Extra: map[string]any{"type": "button"}},
+    }},
+}
+
+// 按人查：用户的所有角色、子角色都会算进去；按角色查：Name 填角色名
+res, err := menu.Filter(menuEnf, []enforcer.Subject{{Organization: "zamloan", Name: user.Name}}, tree, menu.Options{})
+// res.Tree：可见的菜单树，直接返回给前端渲染
+// res.Codes：有权限的编码列表，前端用来控制按钮
+```
+
+规则：
+
+| 情况 | 结果 |
+|---|---|
+| 授权了父菜单 | 整棵子树都可见，不用逐个配置子菜单 |
+| 只授权了子菜单 | 父菜单作为容器显示，返回的节点 `granted` 为 `false`，编码不会进 `Codes` |
+| 某个编码被拒绝 | 它和它的子树都不可见，拒绝优先于允许（包括从子角色继承来的拒绝） |
+| 传入多个主体 | 任一主体能看就可见；某个主体的拒绝不影响其他主体 |
+
+`Filter` 不修改传入的树，`Extra` 里的业务字段原样带回。判定在本地内存进行，几百个节点也只要几毫秒。
+
 ## 三、管理端配置（Casdoor 界面）
 
 用 `built-in/admin` 登录 Casdoor。对应关系：
@@ -419,7 +452,21 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 
 一个权限可以有多个资源和动作；同一个系统的权限都填同一个域。保存后，用 SDK 的系统一般 30 秒内生效（部署了中转），最长 60 秒。
 
-### 6. 变更通知 Webhook（部署了中转时）
+### 6. 超级管理员（拥有全部权限）
+
+建一个角色（如 `super_admin`，「包含域」填它要管的所有域），再为每个域加一条权限：
+
+| 域 | 模型 | 资源 | 动作 |
+|---|---|---|---|
+| 接口域（如 `credit`） | `rbac-dom` | `/*` | `*` |
+| 菜单域（如 `credit-menu`） | `rbac-dom-code` | `*` | `*` |
+| 用正则模型的域 | `rbac-dom-regex` | `.*` | `.*` |
+
+- 每个系统（域）都要单独加，新接入一个系统就给超级管理员补一条。
+- **拒绝规则仍然优先**：如果超级管理员同时属于某个配了拒绝规则的角色，被拒绝的那部分照样看不到。超级管理员不要再挂其他业务角色。
+- 正则模型的资源和动作要填 `.*`，不能填 `*`（不是合法正则，判定会报错）；`rbac-dom` 填 `/*` 或 `*` 都能匹配所有路径。
+
+### 7. 变更通知 Webhook（部署了中转时）
 
 「管理工具 → Webhook 列表 → 添加」：
 - **组织必须选 `built-in`**：其他组织的 Webhook 只能访问公网地址，发不到内网中转；挂在 built-in 下会收到所有组织的事件，SDK 按组织过滤。
@@ -428,7 +475,7 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 - 事件：勾选角色、权限、用户、分组、模型的增删改与批量上传（`sdk/notify` 中的 `DefaultActions`）。
 - 勾选「已启用」。投递记录在「管理工具 → Webhook 事件」中查看。
 
-### 7. 验证配置
+### 8. 验证配置
 
 - 调用 `GET <Casdoor 地址>/api/get-permission-policies?owner=zamloan&domain=credit`（应用 ClientId/ClientSecret 走 Basic Auth），
   可以看到本系统 SDK 会加载的全部规则。
