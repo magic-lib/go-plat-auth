@@ -13,4 +13,5 @@ casdoor-image:
 	docker buildx build --target STANDARD --platform $(PLATFORM) -f casdoor/Dockerfile -t $(IMAGE):$(TAG) --load casdoor
 
 sdk-check:
-	cd sdk && gofmt -l . && GOWORK=off go vet ./... && GOWORK=off go build ./... && GOWORK=off go test ./...
+	cd sdk && test -z "$$(gofmt -l .)" || (gofmt -l .; echo 'gofmt: 以上文件需要格式化'; exit 1)
+	cd sdk && GOWORK=off go vet ./... && GOWORK=off go build ./... && GOWORK=off go test ./...

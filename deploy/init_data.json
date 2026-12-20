@@ -1,0 +1,107 @@
+{
+  "organizations": [
+    {
+      "owner": "admin",
+      "name": "built-in",
+      "navItems": [
+        "/",
+        "/shortcuts",
+        "/apps",
+        "/organizations",
+        "/groups",
+        "/users",
+        "/invitations",
+        "/applications",
+        "/providers",
+        "/marketplace",
+        "/integrations",
+        "/resources",
+        "/certs",
+        "/keys",
+        "/roles",
+        "/permissions",
+        "/models",
+        "/adapters",
+        "/enforcers",
+        "/privileged-accounts",
+        "/privileged-access",
+        "/sessions",
+        "/records",
+        "/tokens",
+        "/verifications",
+        "/sysinfo",
+        "/settings",
+        "/forms",
+        "/syncers",
+        "/migrations",
+        "/webhooks",
+        "/webhook-events",
+        "/tickets",
+        "/radius-clients",
+        "/swagger"
+      ]
+    },
+    {
+      "owner": "admin",
+      "name": "zamloan",
+      "displayName": "Zamloan",
+      "navItems": [
+        "/",
+        "/shortcuts",
+        "/apps",
+        "/organizations",
+        "/groups",
+        "/users",
+        "/invitations",
+        "/applications",
+        "/providers",
+        "/marketplace",
+        "/integrations",
+        "/resources",
+        "/certs",
+        "/keys",
+        "/roles",
+        "/permissions",
+        "/models",
+        "/adapters",
+        "/enforcers",
+        "/privileged-accounts",
+        "/privileged-access",
+        "/sessions",
+        "/records",
+        "/tokens",
+        "/verifications",
+        "/sysinfo",
+        "/settings",
+        "/forms",
+        "/syncers",
+        "/migrations",
+        "/webhooks",
+        "/webhook-events",
+        "/tickets",
+        "/radius-clients",
+        "/swagger"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "owner": "zamloan",
+      "name": "rbac-dom",
+      "displayName": "接口鉴权（路径通配）",
+      "modelText": "[request_definition]\nr = sub, dom, obj, act\n\n[policy_definition]\np = sub, dom, obj, act, eft\n\n[role_definition]\ng = _, _, _\n\n[policy_effect]\ne = some(where (p.eft == allow)) && !some(where (p.eft == deny))\n\n[matchers]\nm = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.act == p.act || p.act == \"*\")"
+    },
+    {
+      "owner": "zamloan",
+      "name": "rbac-dom-code",
+      "displayName": "菜单/按钮权限码（完全匹配）",
+      "modelText": "[request_definition]\nr = sub, dom, obj, act\n\n[policy_definition]\np = sub, dom, obj, act, eft\n\n[role_definition]\ng = _, _, _\n\n[policy_effect]\ne = some(where (p.eft == allow)) && !some(where (p.eft == deny))\n\n[matchers]\nm = g(r.sub, p.sub, r.dom) && r.dom == p.dom && (r.obj == p.obj || p.obj == \"*\") && (r.act == p.act || p.act == \"*\")"
+    },
+    {
+      "owner": "zamloan",
+      "name": "rbac-dom-regex",
+      "displayName": "接口鉴权（正则）",
+      "modelText": "[request_definition]\nr = sub, dom, obj, act\n\n[policy_definition]\np = sub, dom, obj, act, eft\n\n[role_definition]\ng = _, _, _\n\n[policy_effect]\ne = some(where (p.eft == allow)) && !some(where (p.eft == deny))\n\n[matchers]\nm = g(r.sub, p.sub, r.dom) && r.dom == p.dom && regexMatch(r.obj, p.obj) && regexMatch(r.act, p.act)"
+    }
+  ]
+}

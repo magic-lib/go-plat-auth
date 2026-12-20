@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/magic-lib/go-plat-auth/sdk/notify"
 	"github.com/go-redis/redis/v8"
+	"github.com/magic-lib/go-plat-auth/sdk/notify"
 )
 
 // Client 包装 redis.UniversalClient。

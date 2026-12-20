@@ -9,6 +9,7 @@
 | 2026-12-20 | `casdoor/object/permission_export_test.go`（新增） | 过滤、排序、版本号的单元测试 | |
 | 2026-12-20 | `casdoor/controllers/permission_export.go`（新增） | 接口 `GetPermissionPolicies`，带 `version` 且未变化时只返回 `notModified=true` | 同上 |
 | 2026-12-20 | `casdoor/routers/router.go` | 新增一行路由 `GET /api/get-permission-policies` | 同上；合并上游时只需保留这一行 |
+| 2026-12-20 | `casdoor/web/src/pages/PermissionEditPage.tsx` | 新增 `hiddenFields` 名单，隐藏包含群组、适配器、申请者、审批者、审批时间、状态；原字段数组改名 `allFields`，按名单过滤后传给页面 | 只用「角色 + 域 + 自定义资源/动作」授权，减少误填；隐藏字段的已有值保存时原样保留。合并上游时保留这三处改动 |
 
 ## 授权协议注意事项（导入时核对）
 

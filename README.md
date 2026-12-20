@@ -1,24 +1,450 @@
 # go-plat-auth
 
-统一权限鉴定：一个服务为多个业务系统提供登录和权限判定。
+统一登录与权限鉴定：一个 Casdoor 服务为多个业务系统提供登录和角色权限管理，各系统引入 `sdk/` 在本地校验令牌、判定接口权限。
+
+```
+            ┌──────────── 管理端（Casdoor 界面）────────────┐
+            │ 组织 / 应用(=业务系统) / 用户 / 角色 / 权限      │
+            └───────────────┬───────────────┬───────────────┘
+            登录、签发 JWT   │               │ 改权限 → Webhook
+                            ▼               ▼
+  浏览器 ──Bearer JWT──▶ 业务系统(sdk) ◀─Redis─ 中转(sdk/notify)
+                         │ 1. 本地验签 JWT
+                         │ 2. 内存中按「用户 + 路径 + 方法」判定
+                         └ 3. 启动拉策略，收到通知或每 60 秒核对版本后重载
+```
 
 | 目录 | 说明 |
 |---|---|
-| `sdk/` | Go SDK（独立 go.mod）：校验 Casdoor JWT、加载策略并在本地判定、策略变更通知、go-zero / gin 中间件、用户同步 |
-| `casdoor/` | Casdoor 源码（git subtree 导入，独立 go.mod），负责统一登录、用户和角色权限管理界面，构建为独立镜像 |
-| `deploy/` | 本地验证与部署配置 |
-| `docs/` | 开发方案与对 Casdoor 改动的记录 |
+| `casdoor/` | Casdoor 源码（git subtree 导入，独立 go.mod），负责统一登录、用户与角色权限管理界面，构建为独立镜像。新增了策略导出接口，改动见 `docs/casdoor-changes.md` |
+| `sdk/` | Go SDK（独立 go.mod，`github.com/magic-lib/go-plat-auth/sdk`）：JWT 校验、策略加载与本地判定、HTTP 中间件、权限变更通知，详见 `sdk/README.md` |
+| `deploy/init_data.json` | Casdoor 启动时自动初始化的组织、导航栏项和通用模型 |
+| `deploy/p0/` | 本机验证用的 docker compose（Casdoor + MySQL） |
+| `docs/` | 开发方案、P0 验证结论、对 Casdoor 的改动记录 |
+
+---
+
+## 一、部署 Casdoor
+
+### 1. 构建镜像
+
+```bash
+make casdoor-image                                   # 默认 linux/amd64，镜像 go-plat-auth/casdoor:dev
+make casdoor-image TAG=v1.0.2026122001               # 指定标签
+make casdoor-image PLATFORM=linux/arm64 TAG=dev      # 本机 M 系列芯片运行用
+```
+
+首次构建约 5 分钟（下载 Node 与 Go 依赖），之后有缓存很快；镜像约 180MB。推送到镜像仓库后在服务器上运行。
+
+不用 Makefile 也可以在任何 Docker 23+ 环境中直接构建（Dockerfile 使用 BuildKit 语法；需要能访问 Docker Hub、npm 和 Go 模块代理）：
+
+```bash
+docker build --target STANDARD --build-arg VERSION=v1.0.2026122001 -t <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122001 casdoor
+docker push <镜像仓库>/go-plat-auth/casdoor:v1.0.2026122001
+```
+
+`--target STANDARD` 只含 Casdoor；`ALLINONE` 内置数据库，仅供演示。不传 `VERSION` 时版本号显示为 `dev`。
+
+**GitLab 自动构建**：仓库根目录的 `.gitlab-ci.yml` 与 credit-server 的结构一致（runner 挂载宿主机 Docker，推送到 GitLab 镜像仓库）：
+
+| 触发 | 镜像 |
+|---|---|
+| 打 tag（如 `v1.0.2026122001`） | `$CI_REGISTRY_IMAGE/casdoor:<tag>`，版本号为 tag 名 |
+| `dev` 分支 | `localhost:5000/<项目路径>/casdoor:dev`（`dev-runner`） |
+| 其他分支 | `$CI_REGISTRY_IMAGE/casdoor:<分支名>`，版本号为提交短哈希 |
+
+分支只在 `casdoor/` 或 `.gitlab-ci.yml` 有改动时构建，只改 `sdk/`、`docs/` 不触发；打 tag 总是构建。
+仓库需要在公司 GitLab 上（或从 GitHub 镜像同步过去）才会运行流水线，不需要额外配置 CI 变量。
+
+### 2. 准备数据库
+
+Casdoor 需要一个独立的 MySQL 库（默认库名 `casdoor`）。首次启动加 `--createDatabase=true` 会自动建库建表；
+也可以由 DBA 先建好空库，再用只有该库权限的账号连接。
+
+### 3. 运行
+
+配置项都可以用**同名环境变量**覆盖 `conf/app.conf`，密码类配置也可以用 `<配置名>_FILE` 指向文件（便于挂载密钥）。
+
+| 环境变量 | 说明 |
+|---|---|
+| `driverName` | `mysql` |
+| `dataSourceName` | `用户:密码@tcp(主机:3306)/`（结尾的 `/` 不能少，库名单独配置） |
+| `dbName` | 库名，例如 `casdoor` |
+| `origin` | **Casdoor 对外访问地址**，例如 `https://auth.example.com`。决定 JWT 中的 `iss`、OAuth 回调和发现文档地址，必须配置且与浏览器访问的地址一致 |
+| `initAdminPassword` | 首次启动时 `built-in/admin` 的初始密码；不设置则为默认弱密码，生产环境必须设置并在首次登录后修改 |
+| `runmode` | `prod` |
+| `httpport` | 监听端口，默认 8000 |
+
+参考 `deploy/p0/docker-compose.yml`（本机验证用，端口只绑定 127.0.0.1）：
+
+```bash
+cd deploy/p0
+cat > .env <<'ENV'            # .env 已被 git 忽略，不要提交
+MYSQL_ROOT_PASSWORD=<随机生成>
+CASDOOR_ADMIN_PASSWORD=<随机生成>
+ENV
+CASDOOR_IMAGE=go-plat-auth/casdoor:dev docker compose up -d
+# 打开 http://127.0.0.1:18000 ，用 admin / CASDOOR_ADMIN_PASSWORD 登录
+```
+
+上线注意：
+- 前面放 HTTPS 反向代理，`origin` 填 HTTPS 地址；健康检查 `GET /api/health`。
+- 多副本部署时共用同一个数据库。
+- Casdoor 每 30 秒轮询投递一次 Webhook，权限变更一般 30 秒内通知到各系统。
+- 默认密码、证书私钥、ClientSecret 等不写进仓库和镜像，用环境变量或密钥文件注入。
+
+### 4. 部署变更通知中转（可选，建议）
+
+不部署也能用：各系统每 60 秒核对一次策略版本。部署后改权限一般 30 秒内生效。
+
+中转是一个 HTTP 接口，放在任意一个内网服务里（全公司一个即可），收到 Casdoor Webhook 后发布到 Redis，
+各系统订阅后立即重载。代码见下文「二、业务系统接入」第 4 步，Casdoor 端配置见「三、管理端配置」第 6 步。
+
+---
+
+## 二、业务系统接入（代码）
+
+### 1. 引入 SDK
+
+```bash
+go get github.com/magic-lib/go-plat-auth/sdk@latest
+```
+
+依赖：casbin v2.77.2（与 Casdoor 一致）、golang-jwt v5；用到变更通知时再引入 go-redis（v8、v9 都支持）。
+
+### 2. 需要的配置
+
+| 配置 | 从哪里来 |
+|---|---|
+| Casdoor 地址 | 部署时的内网地址，例如 `http://casdoor:8000` |
+| 组织名 | 管理端「用户管理 → 组织」，例如 `zamloan` |
+| 域 | 本系统在权限里使用的域，例如 `credit`（与管理端配置权限时填的一致） |
+| ClientId / ClientSecret | 管理端「身份认证 → 应用 → 本系统应用」。ClientSecret 放密钥配置，不写进代码 |
+| 证书 PEM | 管理端「身份认证 → 证书」中本系统应用使用的证书（应用未单独指定时为 `cert-built-in`），复制「证书」内容（不是私钥） |
+| Issuer | Casdoor 的 `origin`，也可以访问 `<Casdoor 地址>/.well-known/openid-configuration` 查看 `issuer` |
+
+### 3. 登录校验 + 接口鉴权
+
+```go
+import (
+	"github.com/magic-lib/go-plat-auth/sdk/casdoorauth"
+	"github.com/magic-lib/go-plat-auth/sdk/client"
+	"github.com/magic-lib/go-plat-auth/sdk/enforcer"
+	"github.com/magic-lib/go-plat-auth/sdk/middleware"
+)
+
+func newAuthMiddleware(ctx context.Context, cfg AuthConfig) (func(http.Handler) http.Handler, *enforcer.Enforcer, error) {
+	c, err := client.New(client.Config{
+		Endpoint:     cfg.CasdoorEndpoint,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		Organization: cfg.Organization,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("new casdoor client: %w", err)
+	}
+
+	enf, err := enforcer.New(c, enforcer.Config{
+		Domain:  cfg.Domain,
+		OnError: func(err error) { logx.Errorf("reload policies: %v", err) },
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("new enforcer: %w", err)
+	}
+	if err := enf.Load(ctx); err != nil { // 启动时同步加载；失败则启动失败，避免全部拒绝
+		return nil, nil, fmt.Errorf("load policies: %w", err)
+	}
+	enf.Start(ctx) // 后台每 60 秒核对版本
+
+	v, err := casdoorauth.NewVerifier(casdoorauth.Config{
+		CertificatePEM: []byte(cfg.CertificatePEM),
+		Issuer:         cfg.Issuer,
+		Audience:       cfg.ClientID, // 只接受签给本系统的令牌
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("new verifier: %w", err)
+	}
+
+	mw, err := middleware.New(middleware.Options{
+		Verifier:   v,
+		Authorizer: enf,
+		Skipper:    func(r *http.Request) bool { return r.URL.Path == "/health" },
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("new auth middleware: %w", err)
+	}
+	return mw, enf, nil
+}
+```
+
+挂到路由上：
+
+```go
+// net/http、chi
+http.ListenAndServe(":8080", mw(mux))
+
+// go-zero
+server.Use(middleware.GoZero(mw))
+
+// gin：在 gin 中间件里调用 mw 包装后的 handler，或对需要鉴权的路由组用 gin.WrapH
+```
+
+业务代码中取当前用户：
+
+```go
+claims, ok := middleware.ClaimsFromContext(r.Context())
+// claims.UserID() == "zamloan/alice"，claims.Owner、claims.Name
+```
+
+中间件的结果：未带令牌或令牌无效 **401**；无权限 **403**；判定出错（例如策略从未加载成功）**500**。
+可用 `Options.OnDenied` 改成本系统统一的错误格式。也可以不用中间件，直接调用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, 资源, 动作)` 做按钮级、数据级判定；
+组织和名称分开传入，为空、带 `/` 或首尾空格时返回 `enforcer.ErrInvalidSubject`。
+
+### 4. 权限变更后立即生效（可选）
+
+各业务系统订阅：
+
+```go
+import (
+	"github.com/magic-lib/go-plat-auth/sdk/notify"
+	"github.com/magic-lib/go-plat-auth/sdk/notify/redisv9" // go-redis v8 用 notify/redisv8
+)
+
+err := notify.Start(ctx, redisv9.New(rdb), notify.SubscribeOptions{
+	Organization: cfg.Organization,
+	OnError:      func(err error) { logx.Errorf("policy notify: %v", err) },
+}, func(notify.Message) { enf.Notify() })
+if err != nil {
+	return fmt.Errorf("subscribe policy changes: %w", err)
+}
+```
+
+中转（全公司只需部署一处）：
+
+```go
+relay, err := notify.NewWebhookHandler(notify.WebhookOptions{
+	Publisher: redisv9.New(rdb),
+	Token:     cfg.WebhookToken, // 与管理端 Webhook 的 X-Webhook-Token 一致
+	OnError:   func(err error) { logx.Errorf("webhook relay: %v", err) },
+})
+if err != nil {
+	return fmt.Errorf("new webhook relay: %w", err)
+}
+mux.Handle("/casdoor/webhook", relay) // 这个路径不要挂鉴权中间件，靠密钥校验
+```
+
+### 5. 前端登录流程（标准 OAuth2 授权码模式）
+
+1. 未登录时跳转到 Casdoor：
+   `<origin>/login/oauth/authorize?client_id=<ClientId>&response_type=code&redirect_uri=<本系统回调地址>&scope=openid profile&state=<随机值>`
+2. 用户在 Casdoor 登录后回到 `redirect_uri?code=...&state=...`，前端校验 `state` 后把 `code` 交给本系统后端。
+3. 后端用 `code` 换令牌（ClientSecret 只在后端使用）：
+   `POST <Casdoor 地址>/api/login/oauth/access_token`，表单参数 `grant_type=authorization_code`、`client_id`、`client_secret`、`code`，
+   返回 `access_token`、`refresh_token`、`expires_in`。
+4. 前端之后调用接口时带 `Authorization: Bearer <access_token>`；过期后用 `grant_type=refresh_token` 刷新，或重新走第 1 步。
+5. 退出登录：前端清除令牌，并跳转 `<origin>/api/logout?id_token_hint=<id_token>&post_logout_redirect_uri=<退出后回到的地址>&state=<随机值>`（OIDC 退出，同时结束 Casdoor 的登录会话）。
+
+### 6. 非 Go 系统
+
+可以直接调用 Casdoor 的远程判定接口 `POST /api/enforce`、`/api/batch-enforce`（每次请求都访问 Casdoor，本机实测约 7ms），
+或调用 `GET /api/get-permission-policies` 拉策略后用对应语言的 Casbin 本地判定。
+
+### 7. 只接入鉴权（服务已有自己的登录系统）
+
+登录和鉴权可以分开使用：鉴权只需要 `client` + `enforcer`（可再加 `notify`），不需要 Casdoor 登录和 `casdoorauth`。
+要解决的只有一件事：把本服务的登录用户对应到 Casbin 判定时的 subject。有两种做法：
+
+| | 做法 A：用户放进 Casdoor | 做法 B：角色由本服务自己管理 |
+|---|---|---|
+| Casdoor 里维护 | 用户、角色成员、角色权限 | 只有角色和角色权限 |
+| 本服务维护 | 登录 | 登录 + 用户拥有哪些角色 |
+| 判定时传入 | `enforcer.Subject{Organization, Name: 用户名}` | 每个角色一个 `enforcer.Subject{Organization, Name: 角色名}` |
+| 优点 | 谁有什么权限都在管理端统一查看和调整 | 不用同步用户，接入最快 |
+| 代价 | 需要把用户同步到 Casdoor（新增、改名、离职） | 「谁是什么角色」分散在各服务中，管理端看不到 |
+
+**做法 A：用户放进 Casdoor（推荐）**
+
+把本服务的用户同步到 Casdoor（用户名保持一致，不需要密码，这些用户不会用 Casdoor 登录），在管理端给他们分配角色。
+本服务登录后用 `enforcer.Subject`（组织、用户名分开传入，SDK 负责拼接和校验）判定：
+
+```go
+// 放在本服务自己的登录中间件之后；org 是组织名（例如 zamloan），从配置读取
+func authorize(enf *enforcer.Enforcer, org string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user := currentUser(r) // 本服务登录得到的用户
+			ok, err := enf.EnforceSubject(enforcer.Subject{
+				Organization: org,
+				Name:         user.Username, // 只传用户名，不要自己拼「组织/用户名」
+			}, r.URL.Path, r.Method)
+			if err != nil { // 含组织或用户名为空、带 "/" 等不合法输入（enforcer.ErrInvalidSubject）
+				http.Error(w, "authorization unavailable", http.StatusInternalServerError)
+				return
+			}
+			if !ok {
+				http.Error(w, "permission denied", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+```
+
+角色成员也可以通过 Casdoor 接口（`/api/update-role`）直接写入 `组织/用户名`，即使 Casdoor 里没有这个用户也能生效（已实测）；
+但管理界面只能从已有用户中选择，写错名字也不会报错，所以仍建议先同步用户。
+
+**做法 B：角色由本服务管理，Casdoor 只管「角色能做什么」**
+
+Casdoor 里只建角色和权限，不放本服务的用户。本服务记录用户拥有的角色，判定时用 `EnforceAny` 逐个角色询问，任一角色允许即通过
+（Casbin 中角色等于其自身，子角色继承同样生效，已实测）：
+
+```go
+func allowedByRoles(enf *enforcer.Enforcer, org string, roleNames []string, obj, act string) (bool, error) {
+	subjects := make([]enforcer.Subject, 0, len(roleNames))
+	for _, name := range roleNames { // 例如 credit_auditor，不含组织
+		subjects = append(subjects, enforcer.Subject{Organization: org, Name: name})
+	}
+	ok, err := enf.EnforceAny(subjects, obj, act)
+	if err != nil {
+		return false, fmt.Errorf("enforce roles: %w", err)
+	}
+	return ok, nil
+}
+```
+
+注意：做法 B 下配置了「拒绝」效果的权限只对命中的那个角色生效，不会否决用户的其他角色；需要拒绝优先时用做法 A。
+
+两种做法中，`enforcer` 的启动加载、定期核对、`notify` 变更通知都和上文相同；`middleware` 包要求 Casdoor 令牌，
+自有登录的服务按上面的示例写自己的中间件即可。
+
+---
+
+## 三、管理端配置（Casdoor 界面）
+
+用 `built-in/admin` 登录 Casdoor。对应关系：
+
+| 业务概念 | Casdoor |
+|---|---|
+| 公司 | 组织 |
+| 业务系统 | 应用（各自的 ClientId、回调地址） |
+| 系统编码 | 权限里的「域」，与 SDK 的 `enforcer.Config.Domain` 一致 |
+| 岗位 / 角色 | 角色 |
+| 能访问哪些接口 | 权限：角色 + 域 + 资源（接口路径）+ 动作（HTTP 方法） |
+
+### 1. 组织与模型（启动时自动初始化）
+
+`deploy/init_data.json` 在 Casdoor 每次启动时自动写入数据库（compose 里配置了 `initDataFile` 和 `initDataMerge: "true"`）：
+
+- 组织 `zamloan`，以及 `built-in`、`zamloan` 的导航栏项（已去掉「商业」「大语言模型 AI」）；
+- `zamloan` 组织下的 3 个通用模型，配权限时在「模型」下拉里直接选。
+
+合并模式：数据库里没有的就创建；已有的只覆盖文件里写到的字段（组织只改导航栏项，模型只改模型文本），用户、角色、权限等其他数据不动。
+**以文件为准**：在界面上改了这些模型或导航栏项，下次重启会被文件覆盖，要改请改文件。新增组织时，在文件里加一段组织和同样的模型。
+
+### 2. 选哪个模型
+
+三个模型的请求格式相同（`用户, 域, 资源, 动作`），SDK 和策略导出都能用，区别只在资源和动作怎么匹配。都是拒绝优先。
+
+| 模型 | 用途 | 资源写法 | 动作写法 |
+|---|---|---|---|
+| `rbac-dom` | 接口鉴权（常用） | 路径，支持 `/api/credit/*`（多级）、`/api/order/:id`（一级） | HTTP 方法大写，`*` 表示所有 |
+| `rbac-dom-code` | 菜单、按钮权限码 | 权限码完全相同才匹配，如 `menu:credit:list`；`*` 表示所有 | 如 `view`、`click`，`*` 表示所有 |
+| `rbac-dom-regex` | 规则复杂的接口 | 正则，如 `^/api/(credit\|order)/[0-9]+$` | 正则，如 `^(GET\|POST)$` |
+
+注意：
+- **权限码不要用 `rbac-dom`**：它把 `:xxx` 当路径参数，`menu:credit:list` 会同时放行 `menu:order:list`。权限码用 `rbac-dom-code`。
+- 同一个域里的权限只能用同一个模型，否则策略导出会报错。接口和权限码要分开时，用两个域，例如 `credit`（接口）和 `credit-menu`（权限码），SDK 分别创建两个 enforcer。
+- Casbin 自带的 ACL、不带域的 RBAC、ABAC 等模型请求格式不同，SDK 用不了，所以没有放进来。
+
+`rbac-dom` 的模型文本（另外两个只有最后一行 `[matchers]` 不同，见 `deploy/init_data.json`）：
+
+```ini
+[request_definition]
+r = sub, dom, obj, act
+
+[policy_definition]
+p = sub, dom, obj, act, eft
+
+[role_definition]
+g = _, _, _
+
+[policy_effect]
+e = some(where (p.eft == allow)) && !some(where (p.eft == deny))
+
+[matchers]
+m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.act == p.act || p.act == "*")
+```
+
+含义：用户通过角色获得某个域（系统）内的权限；资源支持 `/api/credit/*`、`/api/order/:id` 通配；动作填 `*` 表示所有方法；
+有拒绝规则时拒绝优先。各系统按域区分，共用同一个模型。
+
+### 3. 应用（每个业务系统一个）
+
+「身份认证 → 应用 → 添加」：
+- 组织选 `zamloan`，名称如 `app-credit`，显示名如「信审系统」。
+- **回调地址**填本系统前端的登录回调地址（可多个，测试和正式环境分别添加）。
+- **授权类型**至少勾选 `Authorization Code`、`Refresh Token`。
+- **令牌格式** `JWT`，过期时间按需（例如 24 小时）。
+- 保存后记下 **ClientId、ClientSecret**，交给本系统配置。
+- 组织下必须先有应用才能添加用户。
+
+### 4. 用户与角色
+
+- 「用户管理 → 用户 → 添加」，组织选 `zamloan`，设置用户名和初始密码（或配置钉钉、飞书等第三方登录）。
+- 「Casbin 权限管理 → 角色 → 添加」，组织选 `zamloan`：
+  - 名称建议带系统前缀，例如 `credit_auditor`（信审员）、`credit_leader`（信审主管）。
+  - 「用户」里加入成员；「子角色」用于继承：把 `credit_leader` 设为 `credit_auditor` 的子角色后，信审员的权限主管自动拥有。
+  - 成员列表不会自动去重，添加时注意不要重复。
+
+### 5. 权限
+
+「Casbin 权限管理 → 权限 → 添加」，组织选 `zamloan`：
+
+| 界面字段 | 填法 | 示例 |
+|---|---|---|
+| 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
+| 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
+| 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
+| 资源类型 | **必须选「自定义」** | 自定义 |
+| 资源 | 输入后按回车，可填多个 | `/api/credit/*` |
+| 动作 | 手动输入后按回车，可填多个；HTTP 方法要**大写** | `GET` |
+| 效果 | 允许 / 拒绝 | 允许 |
+| 已启用 | 打开（未启用的权限不会导出） | |
+
+- 资源类型不要选「API」：它的下拉里是 Casdoor 自己的接口（如 `/api/get-users`），不是业务系统的接口。
+- 动作不要选下拉里的「读 / 写 / 管理」：那是 Casdoor 的预设动作，和请求的 HTTP 方法对不上。
+- `rbac-dom` 的路径写法：`/api/credit/list` 只匹配这一个；`/api/credit/*` 匹配其下任意多级，但不匹配 `/api/credit` 本身；`/api/order/:id` 只匹配一级。区分大小写，不含域名和 `?` 后的参数。
+- 编辑页隐藏了用不到的字段（包含群组、适配器、申请者、审批者、审批时间、状态），见 `docs/casdoor-changes.md`。
+
+一个权限可以有多个资源和动作；同一个系统的权限都填同一个域。保存后，用 SDK 的系统一般 30 秒内生效（部署了中转），最长 60 秒。
+
+### 6. 变更通知 Webhook（部署了中转时）
+
+「管理工具 → Webhook 列表 → 添加」：
+- **组织必须选 `built-in`**：其他组织的 Webhook 只能访问公网地址，发不到内网中转；挂在 built-in 下会收到所有组织的事件，SDK 按组织过滤。
+- URL：中转地址，例如 `http://<内网服务>/casdoor/webhook`；方法 `POST`；内容类型 `application/json`。
+- 请求头：`X-Webhook-Token` = 与中转配置一致的随机密钥。
+- 事件：勾选角色、权限、用户、分组、模型的增删改与批量上传（`sdk/notify` 中的 `DefaultActions`）。
+- 勾选「已启用」。投递记录在「管理工具 → Webhook 事件」中查看。
+
+### 7. 验证配置
+
+- 调用 `GET <Casdoor 地址>/api/get-permission-policies?owner=zamloan&domain=credit`（应用 ClientId/ClientSecret 走 Basic Auth），
+  可以看到本系统 SDK 会加载的全部规则。
+
+---
 
 ## 常用命令
 
 ```bash
-make casdoor-sync    # 合并上游 Casdoor 更新
-make casdoor-image   # 构建 Casdoor 镜像（linux/amd64）
+make casdoor-sync    # 合并上游 Casdoor 更新（git subtree）
+make casdoor-image   # 构建 Casdoor 镜像（默认 linux/amd64）
 make sdk-check       # SDK 格式化、vet、构建、测试
 ```
 
 ## 约定
 
 - 根目录不放 go.mod；`sdk/` 与 `casdoor/` 各自是独立的 Go 模块，`code/go.work` 中只加入 `sdk/`。
-- 修改 `casdoor/` 与修改 `sdk/` 分开提交；对 Casdoor 的每处改动记录在 `docs/casdoor-changes.md`。
-- `casdoor/LICENSE`（Apache-2.0）必须保留。
+- 修改 `casdoor/` 与修改 `sdk/` 分开提交；对 Casdoor 的每处改动记录在 `docs/casdoor-changes.md`，不修改 `casdoor/ee/`（企业版协议）。
+- `casdoor/LICENSE`（Apache-2.0）与 `casdoor/ee/LICENSE` 必须保留。
