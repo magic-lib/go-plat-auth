@@ -1,0 +1,38 @@
+# P0 本地验证：Casdoor + MySQL，只监听本机。
+# 密码放在同目录的 .env（已被 .gitignore 忽略）：MYSQL_ROOT_PASSWORD、CASDOOR_ADMIN_PASSWORD
+name: go-plat-auth-p0
+
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置}
+    ports:
+      - "127.0.0.1:13306:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
+
+  casdoor:
+    image: ${CASDOOR_IMAGE:-go-plat-auth/casdoor:p0-arm64}
+    entrypoint: ["/server", "--createDatabase=true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RUNNING_IN_DOCKER: "true"
+      driverName: mysql
+      dataSourceName: root:${MYSQL_ROOT_PASSWORD}@tcp(db:3306)/
+      dbName: casdoor
+      initAdminPassword: ${CASDOOR_ADMIN_PASSWORD:?请在 .env 中设置}
+      runmode: prod
+    ports:
+      - "127.0.0.1:18000:8000"
+
+volumes:
+  db-data:
