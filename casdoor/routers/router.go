@@ -345,6 +345,7 @@ func InitAPI() {
 	web.Router("/api/get-permissions-by-submitter", &controllers.ApiController{}, "GET:GetPermissionsBySubmitter")
 	web.Router("/api/get-permissions-by-role", &controllers.ApiController{}, "GET:GetPermissionsByRole")
 	web.Router("/api/get-permission", &controllers.ApiController{}, "GET:GetPermission")
+	web.Router("/api/get-permission-policies", &controllers.ApiController{}, "GET:GetPermissionPolicies")
 	web.Router("/api/update-permission", &controllers.ApiController{}, "POST:UpdatePermission")
 	web.Router("/api/update-permissions", &controllers.ApiController{}, "POST:UpdatePermissions")
 	web.Router("/api/add-permission", &controllers.ApiController{}, "POST:AddPermission")
