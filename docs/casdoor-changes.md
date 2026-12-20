@@ -10,6 +10,12 @@
 | 2026-12-20 | `casdoor/controllers/permission_export.go`（新增） | 接口 `GetPermissionPolicies`，带 `version` 且未变化时只返回 `notModified=true` | 同上 |
 | 2026-12-20 | `casdoor/routers/router.go` | 新增一行路由 `GET /api/get-permission-policies` | 同上；合并上游时只需保留这一行 |
 | 2026-12-20 | `casdoor/web/src/pages/PermissionEditPage.tsx` | 新增 `hiddenFields` 名单，隐藏包含群组、适配器、申请者、审批者、审批时间、状态；原字段数组改名 `allFields`，按名单过滤后传给页面 | 只用「角色 + 域 + 自定义资源/动作」授权，减少误填；隐藏字段的已有值保存时原样保留。合并上游时保留这三处改动 |
+| 2026-12-21 | `casdoor/object/menu_item.go`、`menu_item_test.go`（新增） | 新表 `menu_item`（主键 组织、域、编码），`GetMenuItems`、`RegisterMenuItems`（事务内整体替换一个域）及校验 | 业务系统登记菜单编码，权限页据此提供下拉 |
+| 2026-12-21 | `casdoor/controllers/menu_item.go`（新增） | 控制器 `GetMenuItems`、`RegisterMenuItems` | 同上 |
+| 2026-12-21 | `casdoor/routers/router.go` | 新增两行路由 `GET /api/get-menu-items`、`POST /api/register-menu-items` | 同上；合并上游时保留这两行 |
+| 2026-12-21 | `casdoor/object/ormer.go` | 新增 `a.sync(new(MenuItem))` | 启动时自动建表；合并上游时保留 |
+| 2026-12-21 | `casdoor/web/src/pages/PermissionEditPage.tsx` | 资源类型「菜单」：资源从登记清单下拉选择（显示层级路径，名称可搜索，不能手输，未登记的标「已失效」），动作只能选 view 或全部 | 菜单编码不用手输，避免填错 |
+| 2026-12-21 | `casdoor/web/src/backend/MenuItemBackend.ts`（新增）、`lib/enum-labels.tsx`、`locales/zh`、`locales/en/data.json` | 查询登记清单的前端接口；资源类型新增 `Menu`；新增文案「菜单」「已失效」「查看」 | 同上 |
 
 ## 授权协议注意事项（导入时核对）
 
@@ -40,3 +46,24 @@
 - credit、manager 两个域及不限域时导出的规则正确；角色成员变化后版本号改变，恢复后版本号回到原值。
 - 未登录被拒绝；`app-credit` 凭证可读 `zamloan`，读 `built-in` 返回 Unauthorized operation。
 - 用 casbin v2.77.2 加载导出的模型和规则做本地判定，6 个用例与 Casdoor 远程判定结果一致。
+
+## 新增接口：菜单编码登记
+
+**POST /api/register-menu-items**：用请求体整体替换一个域登记的菜单编码（事务内先删后插）。
+
+```json
+{"owner": "zamloan", "domain": "credit-menu", "items": [
+  {"code": "menu:credit", "name": "信审"},
+  {"code": "menu:credit:list", "name": "信审列表", "parentCode": "menu:credit"}
+]}
+```
+
+- 校验：组织存在；域、编码不能为空；编码不能重复，不能是 `*`；父编码必须在同一次登记里。返回登记的数量。`items` 为空会清空该域。
+- 鉴权沿用 Casdoor 的规则（按请求体的 `owner` 判断）：该组织下应用的 clientId/clientSecret 或管理员可以登记；其他组织的应用凭证返回 Unauthorized operation。
+
+**GET /api/get-menu-items?owner=&domain=**：按登记顺序返回菜单编码，不传 `domain` 返回该组织所有域。
+
+登记只影响权限页的下拉，不参与判定：已配置的权限即使编码不再登记，也照常导出和生效，界面上标「已失效」便于清理。
+
+本地验证（P0 环境，2026-12-21）：启动后自动建表；`app-credit` 凭证登记 `zamloan` 成功、登记 `built-in` 被拒绝；
+「菜单」类型的权限下拉显示层级路径、名称可搜索、不能手输、未登记编码标「已失效」；SDK 按该权限过滤菜单结果正确。
