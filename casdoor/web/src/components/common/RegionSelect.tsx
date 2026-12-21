@@ -29,7 +29,6 @@ export function RegionSelect({
           keywords: `${item.name} ${item.code}`,
           label: (
             <span className="flex items-center">
-              {Setting.getCountryImage(item)}
               {`${item.name} (${item.code})`}
             </span>
           ),

@@ -1965,7 +1965,8 @@
     "Website URL - Tooltip": "The homepage URL of the organization. This field is not used in Casdoor",
     "What they may do": "What they may do",
     "Widget items": "Widget items",
-    "Widget items - Tooltip": "Items displayed in the widget"
+    "Widget items - Tooltip": "Items displayed in the widget",
+    "Enable Face ID login": "Enable Face ID login"
   },
   "pam": {
     "Access granted": "Access granted",

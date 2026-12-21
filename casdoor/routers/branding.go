@@ -30,10 +30,10 @@ import (
 
 const webManifestPath = "/manifest.webmanifest"
 
-var (
-	reDescriptionMeta = regexp.MustCompile(`<meta name="description" content="[^"]*"\s*/?>`)
-	reManifestLink    = regexp.MustCompile(`<link rel="manifest" href="[^"]*"\s*/?>`)
-)
+// defaultIconLink is the icon line of web/index.html: no icon, so the page fetches nothing from outside this server
+const defaultIconLink = `<link rel="icon" href="data:," />`
+
+var reDescriptionMeta = regexp.MustCompile(`<meta name="description" content="[^"]*"\s*/?>`)
 
 // addBrandingToHtml puts the application's name, description, icon and manifest into index.html, so link previews
 // and the home-screen / PWA surface, which read the raw HTML without running the app, show them instead of Casdoor's
@@ -43,7 +43,8 @@ func addBrandingToHtml(content string, organizationThemeCookie *OrganizationThem
 	favicon := html.EscapeString(organizationThemeCookie.Favicon)
 
 	if favicon != "" {
-		content = strings.ReplaceAll(content, "https://cdn.casbin.org/img/favicon.png", favicon)
+		content = strings.Replace(content, defaultIconLink,
+			fmt.Sprintf(`<link rel="icon" href="%s" /><link rel="apple-touch-icon" href="%s" />`, favicon, favicon), 1)
 	}
 	if title != "" {
 		content = strings.ReplaceAll(content, "<title>Casdoor</title>", fmt.Sprintf("<title>%s</title>", title))
@@ -53,7 +54,7 @@ func addBrandingToHtml(content string, organizationThemeCookie *OrganizationThem
 	}
 	if organizationThemeCookie.Application != "" {
 		manifestUrl := fmt.Sprintf("%s?application=%s", webManifestPath, url.QueryEscape(organizationThemeCookie.Application))
-		content = reManifestLink.ReplaceAllLiteralString(content, fmt.Sprintf(`<link rel="manifest" href="%s" />`, html.EscapeString(manifestUrl)))
+		content = strings.Replace(content, "</head>", fmt.Sprintf(`<link rel="manifest" href="%s" /></head>`, html.EscapeString(manifestUrl)), 1)
 	}
 
 	image := organizationThemeCookie.LogoUrl

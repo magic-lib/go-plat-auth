@@ -326,6 +326,9 @@ export default function OrganizationEditPage() {
           <FormRow labelKey="application:Disable signin">
             <Switch checked={!!organization.disableSignin} onCheckedChange={(v) => update("disableSignin", v)} />
           </FormRow>
+          <FormRow labelKey="organization:Enable Face ID login">
+            <Switch checked={!!organization.enableFaceId} onCheckedChange={(v) => update("enableFaceId", v)} />
+          </FormRow>
           <FormRow labelKey="organization:Enable exclusive signin across applications">
             <Switch checked={!!organization.enableExclusiveSignin} onCheckedChange={(v) => update("enableExclusiveSignin", v)} />
             {organization.enableExclusiveSignin ? <EditionNotice /> : null}
