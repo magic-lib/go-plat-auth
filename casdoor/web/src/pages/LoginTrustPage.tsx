@@ -23,6 +23,7 @@ import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/c
 import {ConfirmButton} from "@/components/common/ConfirmButton";
 import {SearchableSelect} from "@/components/common/SearchableSelect";
 import {useAccount} from "@/hooks/use-account";
+import {usePageOrganization} from "@/hooks/use-page-organization";
 import {useOrganizationOptions} from "@/hooks/use-options";
 import * as LoginTrustBackend from "@/backend/LoginTrustBackend";
 import * as Setting from "@/lib/setting";
@@ -71,14 +72,11 @@ export default function LoginTrustPage() {
   const {account} = useAccount();
   const isGlobalAdmin = Setting.isAdminUser(account);
   const organizations = useOrganizationOptions();
-  const [organizationName, setOrganizationName] = React.useState("");
   const [loginOrganization, setLoginOrganization] = React.useState("");
 
-  React.useEffect(() => {
-    if (account && !organizationName) {
-      setOrganizationName(Setting.getRequestOrganization(account));
-    }
-  }, [account, organizationName]);
+  const {organizationName, setOrganizationName, followsHeader} = usePageOrganization(() => {
+    setLoginOrganization("");
+  });
 
   const [trusts, reloadTrusts] = useTrusts(() => (organizationName ? LoginTrustBackend.getLoginTrusts(organizationName) : null), [organizationName]);
   const [requests, reloadRequests] = useTrusts(() => (organizationName ? LoginTrustBackend.getLoginTrustRequests(organizationName) : null), [organizationName]);
@@ -133,14 +131,11 @@ export default function LoginTrustPage() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{i18next.t("loginTrust:Account sharing")}</h1>
-        {isGlobalAdmin ? (
+        {isGlobalAdmin && !followsHeader ? (
           <SearchableSelect
             className="w-64"
             value={organizationName}
-            onChange={(value) => {
-              setOrganizationName(value);
-              setLoginOrganization("");
-            }}
+            onChange={setOrganizationName}
             options={organizations}
             placeholder={i18next.t("loginTrust:Choose an organization")}
           />

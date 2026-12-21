@@ -32,6 +32,7 @@
 | 2026-12-21 | `casdoor/web/src/pages/LoginTrustPage.tsx`、`backend/LoginTrustBackend.ts`（新增）、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales/zh`、`locales/en/data.json`、`hooks/use-options.ts`、`pages/RoleEditPage.tsx`、`pages/PermissionEditPage.tsx` | 「Casbin 权限管理 → 账号共享」页面（申请、审批、撤销、撤回）；角色、权限页的用户下拉加上已通过的登录组织的用户（`useSharedUserOptions`） | 同上 |
 | 2026-12-21 | `casdoor/object/login_mode.go`（新增）、`login_trust.go`、`permission_export.go`、`controllers/login_trust.go`、`routers/router.go`、`object/ormer.go` | 新表 `login_mode`（组织的账号模式：`Mixed` 默认 / `Exclusive`），接口 `GET /api/get-login-mode`、`POST /api/set-login-mode`；二选一的检查只在独占模式生效；导出新增 `loginMode`、`userOrganizations`（计入版本号） | 默认允许本组织账号和共享账号混用，需要时再切独占；合并上游时保留两行路由和建表 |
 | 2026-12-21 | `casdoor/web/src/pages/LoginTrustPage.tsx`、`backend/LoginTrustBackend.ts`、`hooks/use-options.ts`、`locales` | 「账号共享」页新增「账号模式」单选；角色、权限页用户下拉按 `userOrganizations` 列出 | 同上 |
+| 2026-12-21 | `casdoor/web/src/hooks/use-page-organization.ts`（新增）、`pages/LoginTrustPage.tsx`、`pages/MenuItemPage.tsx`、`pages/ApiItemPage.tsx` | 账号共享、菜单资源、接口资源三页跟随顶部选中的组织：顶部选了组织时页面直接用它、不再显示页面内的组织选择；顶部为「全部」时保留页面内选择（全局管理员），切换组织时清空域、模块、登录组织 | 同上 |
 
 ## 授权协议注意事项（导入时核对）
 
