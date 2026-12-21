@@ -14,7 +14,8 @@ type Registrar interface {
 }
 
 // Register 把业务系统的菜单树登记到 Casdoor 的 domain 域，Casdoor 权限页的「菜单」资源类型据此提供下拉选择。
-// 整体替换：树里没有的编码会从登记中删除（已配置的权限不受影响，界面上标为「已失效」）。
+// 只替换本系统上次登记的：树里没有的编码会从登记中删除（已配置的权限不受影响，界面上标为「已失效」）；
+// 管理员在「菜单资源」页手工添加的编码不受影响，树里有同名编码时跳过，以手工的为准。
 // 一般在服务启动时调用一次；返回登记的数量。
 func Register(ctx context.Context, r Registrar, domain string, tree []*Item) (int, error) {
 	if r == nil {

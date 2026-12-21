@@ -3262,5 +3262,25 @@
     "Both the users of this organization and the users of the approved organizations can be granted. Recommended": "Both the users of this organization and the users of the approved organizations can be granted. Recommended",
     "Exclusive": "Exclusive",
     "Once an organization is approved, only its users can be granted, and the own users must be removed from the roles and permissions first. Use it when the same name must not log in from two sources": "Once an organization is approved, only its users can be granted, and the own users must be removed from the roles and permissions first. Use it when the same name must not log in from two sources"
+  },
+  "menuItem": {
+    "Menu resources": "Menu resources",
+    "All domains": "All domains",
+    "Add menu code": "Add menu code",
+    "Edit menu code": "Edit menu code",
+    "The codes here are offered when a permission's resource type is menu. A business system that registers its menus replaces only what it registered before, and skips a code that was added by hand. Of a registered code only the name can change here, and the next registration sets it back": "The codes here are offered when a permission's resource type is menu. A business system that registers its menus replaces only what it registered before, and skips a code that was added by hand. Of a registered code only the name can change here, and the next registration sets it back",
+    "No menu codes yet. Add one, or let a business system register its menus": "No menu codes yet. Add one, or let a business system register its menus",
+    "Domain": "Domain",
+    "Code": "Code",
+    "Source": "Source",
+    "Added by hand": "Added by hand",
+    "Registered by system": "Registered by system",
+    "Delete the menu code {code}?": "Delete the menu code {code}?",
+    "Permissions that use this code keep it, but it is no longer offered on the permission page": "Permissions that use this code keep it, but it is no longer offered on the permission page",
+    "Registered by a business system, only the name can change, and the next registration sets it back": "Registered by a business system, only the name can change, and the next registration sets it back",
+    "None (top level)": "None (top level)",
+    "Parent": "Parent",
+    "Order": "Order",
+    "Save changes": "Save changes"
   }
 }

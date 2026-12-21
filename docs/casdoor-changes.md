@@ -18,6 +18,9 @@
 | 2026-12-21 | `casdoor/object/subject_name.go`（新增）、`subject_name_test.go`（新增）、`permission_export.go` | 策略导出时角色 ID 加 `role:` 前缀（p 规则第一列、g 规则前两列）；存在同名用户和角色时导出报错 | 用户和角色 ID 格式相同，同名用户会被当成角色本身而越权 |
 | 2026-12-21 | `casdoor/object/user.go`、`casdoor/object/role.go` | `AddUser`、`UpdateUser`（改名）检查同组织无同名角色；`AddRole`、`UpdateRole`（改名）检查同组织无同名用户 | 同上，从源头避免重名；合并上游时保留这几处检查 |
 | 2026-12-21 | `casdoor/web/src/backend/MenuItemBackend.ts`（新增）、`lib/enum-labels.tsx`、`locales/zh`、`locales/en/data.json` | 查询登记清单的前端接口；资源类型新增 `Menu`；新增文案「菜单」「已失效」「查看」 | 同上 |
+| 2026-12-21 | `casdoor/object/menu_item.go`、`menu_item_test.go` | `menu_item` 新增 `source` 列（`Manual`/`Sdk`）；登记只替换 `Sdk` 的（旧数据 `source` 为空视为 `Sdk`），跳过与手工同名的编码；新增 `AddMenuItem`、`UpdateMenuItem`、`DeleteMenuItem` 及上级校验（同域、不成环） | 菜单资源可以在后台手工添加，也可以由业务系统登记，互不覆盖 |
+| 2026-12-21 | `casdoor/controllers/menu_item.go`、`routers/router.go` | 新增 `POST /api/add-menu-item`、`update-menu-item`、`delete-menu-item` | 同上；合并上游时保留这三行路由 |
+| 2026-12-21 | `casdoor/web/src/pages/MenuItemPage.tsx`（新增）、`backend/MenuItemBackend.ts`、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales` | 新页面「Casbin 权限管理 → 菜单资源」：按组织、域查看树形菜单和来源，手工添加、编辑、删除；`deploy/init_data.json` 导航加入 `/menu-items` | 同上 |
 | 2026-12-21 | `casdoor/object/login_trust.go`、`login_trust_test.go`（新增）、`object/ormer.go` | 新表 `login_trust`（主键 申请组织、登录组织），申请、审批（通过/拒绝/撤销）、撤回；`a.sync(new(LoginTrust))` 建表 | 账号共享：一个组织申请使用另一个组织的账号，登录组织审批 |
 | 2026-12-21 | `casdoor/controllers/login_trust.go`（新增）、`routers/router.go` | 接口 `get-login-trusts`、`get-login-trust-requests`、`apply-login-trust`、`review-login-trust`、`delete-login-trust`，新增 5 行路由 | 同上；请求体 `owner` 是操作方组织，沿用 Casdoor 的组织管理员鉴权；合并上游时保留这几行 |
 | 2026-12-21 | `casdoor/object/role.go`、`object/permission.go`（`checkPermissionValid`） | 角色、权限保存时检查用户来源：没有共享时只能是本组织的用户，共享生效后只能是登录组织的用户；角色、权限里有本组织用户时不能申请、不能通过 | 自己的账号和共享账号二选一，混用分不清登录来源 |
@@ -65,7 +68,8 @@
 
 ## 新增接口：菜单编码登记
 
-**POST /api/register-menu-items**：用请求体整体替换一个域登记的菜单编码（事务内先删后插）。
+**POST /api/register-menu-items**：用请求体替换一个域里业务系统登记的菜单编码（事务内先删后插，来源记为 `Sdk`）；
+手工添加（来源 `Manual`）的编码保留，请求里同名的跳过。
 
 ```json
 {"owner": "zamloan", "domain": "credit-menu", "items": [
@@ -74,10 +78,18 @@
 ]}
 ```
 
-- 校验：组织存在；域、编码不能为空；编码不能重复，不能是 `*`；父编码必须在同一次登记里。返回登记的数量。`items` 为空会清空该域。
+- 校验：组织存在；域、编码不能为空；编码不能重复，不能是 `*`；父编码必须在同一次登记里。返回实际登记的数量（不含跳过的）。`items` 为空会清空该域里业务系统登记的部分。
 - 鉴权沿用 Casdoor 的规则（按请求体的 `owner` 判断）：该组织下应用的 clientId/clientSecret 或管理员可以登记；已获准使用本组织账号的组织（账号共享），本组织的应用也可以给它登记；其他组织的应用凭证返回 Unauthorized operation。
 
-**GET /api/get-menu-items?owner=&domain=**：按登记顺序返回菜单编码，不传 `domain` 返回该组织所有域。
+**GET /api/get-menu-items?owner=&domain=**：按登记顺序返回菜单编码（含 `source`），不传 `domain` 返回该组织所有域。
+
+**手工维护**（请求体都是一个菜单项 `{"owner","domain","code","name","parentCode","sort"}`，鉴权同上）：
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/add-menu-item` | 手工添加；编码不能已存在、不能是 `*`；名称必填；上级必须在同一个域且不能成环 |
+| `POST /api/update-menu-item` | 手工的可改名称、上级、排序；系统登记的只能改名称（下次登记会改回） |
+| `POST /api/delete-menu-item` | 只能删手工的，且没有子项；系统登记的由业务系统不再登记时自动删除 |
 
 登记只影响权限页的下拉，不参与判定：已配置的权限即使编码不再登记，也照常导出和生效，界面上标「已失效」便于清理。
 

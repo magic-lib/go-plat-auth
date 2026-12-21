@@ -115,8 +115,8 @@ type MenuItem struct {
 	ParentCode string `json:"parentCode,omitempty"`
 }
 
-// RegisterMenuItems 用 items 整体替换本组织 domain 域登记的菜单编码（新增的加上，没传的删除），
-// 返回登记的数量。items 为空会清空该域的登记。
+// RegisterMenuItems 用 items 替换本组织 domain 域里业务系统登记的菜单编码（新增的加上，没传的删除），
+// 返回实际登记的数量。手工添加的编码保留，items 里同名的跳过不计数。items 为空会清空该域里业务系统登记的部分。
 func (c *Client) RegisterMenuItems(ctx context.Context, domain string, items []MenuItem) (int, error) {
 	if domain == "" {
 		return 0, errors.New("client: domain is required")

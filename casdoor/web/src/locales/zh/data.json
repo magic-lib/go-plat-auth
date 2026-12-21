@@ -3040,5 +3040,25 @@
     "Both the users of this organization and the users of the approved organizations can be granted. Recommended": "本组织的用户和已获准组织的用户都可以授权。同名用户判定时本组织优先。",
     "Exclusive": "独占",
     "Once an organization is approved, only its users can be granted, and the own users must be removed from the roles and permissions first. Use it when the same name must not log in from two sources": "有已获准的组织后只能授权它的用户，切换前需先从角色、权限中移除本组织的用户。用于同一个名字不能从两个地方登录的场景。"
+  },
+  "menuItem": {
+    "Menu resources": "菜单资源",
+    "All domains": "全部域",
+    "Add menu code": "添加菜单编码",
+    "Edit menu code": "编辑菜单编码",
+    "The codes here are offered when a permission's resource type is menu. A business system that registers its menus replaces only what it registered before, and skips a code that was added by hand. Of a registered code only the name can change here, and the next registration sets it back": "权限的资源类型选「菜单」时，从这里的编码中选择。业务系统登记菜单时只替换自己上次登记的，遇到手工添加的同名编码会跳过；系统登记的编码这里只能改名称，下次登记会改回代码里的名称。",
+    "No menu codes yet. Add one, or let a business system register its menus": "还没有菜单编码。可以手工添加，或由业务系统登记。",
+    "Domain": "域",
+    "Code": "编码",
+    "Source": "来源",
+    "Added by hand": "手工添加",
+    "Registered by system": "系统登记",
+    "Delete the menu code {code}?": "删除菜单编码 {code}？",
+    "Permissions that use this code keep it, but it is no longer offered on the permission page": "已使用该编码的权限不受影响，只是权限页不再提供它。",
+    "Registered by a business system, only the name can change, and the next registration sets it back": "由业务系统登记：只能改名称，下次登记会改回代码里的名称。",
+    "None (top level)": "无（顶级）",
+    "Parent": "上级",
+    "Order": "排序",
+    "Save changes": "保存修改"
   }
 }

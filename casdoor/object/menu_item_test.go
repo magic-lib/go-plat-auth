@@ -33,7 +33,7 @@ func TestCheckMenuItemRegistration(t *testing.T) {
 		t.Fatalf("valid registration: %v", err)
 	}
 	for i, item := range reg.Items {
-		if item.Owner != "zamloan" || item.Domain != "credit-menu" || item.Sort != i || item.CreatedTime == "" {
+		if item.Owner != "zamloan" || item.Domain != "credit-menu" || item.Sort != i || item.Source != MenuItemSourceSdk || item.CreatedTime == "" {
 			t.Errorf("item %d not filled in: %+v", i, item)
 		}
 	}
@@ -61,6 +61,35 @@ func TestCheckMenuItemRegistration(t *testing.T) {
 		err := checkMenuItemRegistration(r)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want an error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestValidateMenuItemParent(t *testing.T) {
+	items := []*MenuItem{
+		{Code: "menu:credit"},
+		{Code: "menu:credit:list", ParentCode: "menu:credit"},
+		{Code: "menu:credit:list:export", ParentCode: "menu:credit:list"},
+	}
+	ok := []*MenuItem{
+		{Code: "menu:new"},
+		{Code: "menu:new", ParentCode: "menu:credit"},
+		{Code: "menu:credit:list", ParentCode: "menu:credit"},
+	}
+	for _, item := range ok {
+		if err := validateMenuItemParent(items, item); err != nil {
+			t.Errorf("%s under %q: %v", item.Code, item.ParentCode, err)
+		}
+	}
+	bad := []*MenuItem{
+		{Code: "menu:new", ParentCode: "menu:missing"},
+		{Code: "menu:credit", ParentCode: "menu:credit"},
+		{Code: "menu:credit", ParentCode: "menu:credit:list:export"},
+		{Code: "menu:credit:list", ParentCode: "menu:credit:list:export"},
+	}
+	for _, item := range bad {
+		if err := validateMenuItemParent(items, item); err == nil {
+			t.Errorf("%s under %q should fail", item.Code, item.ParentCode)
 		}
 	}
 }
