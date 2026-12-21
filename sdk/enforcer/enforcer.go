@@ -41,6 +41,7 @@ type Enforcer struct {
 	mu       sync.RWMutex
 	casbin   *casbin.SyncedEnforcer
 	version  string
+	owner    string // 已加载策略所属的组织，例如 zamloan-test
 	loadedAt time.Time
 
 	loadMu sync.Mutex
@@ -94,6 +95,7 @@ func (e *Enforcer) Load(ctx context.Context) error {
 	e.mu.Lock()
 	e.casbin = ce
 	e.version = p.Version
+	e.owner = p.Owner
 	e.loadedAt = time.Now()
 	e.mu.Unlock()
 	return nil
@@ -172,6 +174,13 @@ func (e *Enforcer) Version() string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.version
+}
+
+// Organization 返回已加载策略所属的组织（含环境），未加载时为空。
+func (e *Enforcer) Organization() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.owner
 }
 
 // LoadedAt 返回最近一次成功拉取（含版本未变化）的时间。

@@ -4,10 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/magic-lib/go-plat-auth/sdk/client"
 )
 
 // ErrInvalidSubject 表示判定主体不合法：组织或名称为空、含 "/" 或首尾空白，或类型未知。
 var ErrInvalidSubject = errors.New("enforcer: invalid subject")
+
+// ErrOrganizationMismatch 表示主体的组织（含环境）与已加载策略的组织不同，通常是 Env 传错了。
+var ErrOrganizationMismatch = errors.New("enforcer: subject organization does not match the loaded policies")
 
 // Kind 是主体类型。
 type Kind int
@@ -34,16 +39,31 @@ func (k Kind) String() string {
 	}
 }
 
-// Subject 是判定主体。组织与名称分开传入，由 SDK 拼成策略中的 ID；Kind 不填时按用户处理。
+// Subject 是判定主体。组织、环境与名称分开传入，由 SDK 拼成策略中的 ID；Kind 不填时按用户处理。
 type Subject struct {
 	Organization string // 组织名，例如 zamloan
+	Env          string // 环境，例如 test、pro；非空时实际组织为「Organization-Env」，为空时就是 Organization
 	Name         string // 用户名或角色名，不含组织，例如 alice、credit_auditor
 	Kind         Kind   // KindUser（默认）或 KindRole
 }
 
-// ID 校验并返回策略中的 ID：用户形如 zamloan/alice，角色形如 role:zamloan/credit_auditor。
-func (s Subject) ID() (string, error) {
+// Owner 校验并返回实际组织名（含环境），例如 zamloan-test。
+func (s Subject) Owner() (string, error) {
 	if err := validatePart("organization", s.Organization); err != nil {
+		return "", err
+	}
+	if s.Env != "" {
+		if err := validatePart("env", s.Env); err != nil {
+			return "", err
+		}
+	}
+	return client.OrganizationName(s.Organization, s.Env), nil
+}
+
+// ID 校验并返回策略中的 ID：用户形如 zamloan-test/alice，角色形如 role:zamloan-test/credit_auditor。
+func (s Subject) ID() (string, error) {
+	owner, err := s.Owner()
+	if err != nil {
 		return "", err
 	}
 	if err := validatePart("name", s.Name); err != nil {
@@ -51,12 +71,25 @@ func (s Subject) ID() (string, error) {
 	}
 	switch s.Kind {
 	case KindUser:
-		return s.Organization + "/" + s.Name, nil
+		return owner + "/" + s.Name, nil
 	case KindRole:
-		return RolePrefix + s.Organization + "/" + s.Name, nil
+		return RolePrefix + owner + "/" + s.Name, nil
 	default:
 		return "", fmt.Errorf("%w: unknown kind %d", ErrInvalidSubject, int(s.Kind))
 	}
+}
+
+// subjectID 返回主体的 ID，并核对其组织与已加载策略的组织一致；策略未声明组织时不核对。
+func (e *Enforcer) subjectID(s Subject) (string, error) {
+	id, err := s.ID()
+	if err != nil {
+		return "", err
+	}
+	owner, _ := s.Owner()
+	if loaded := e.Organization(); loaded != "" && loaded != owner {
+		return "", fmt.Errorf("%w: subject %q, loaded %q", ErrOrganizationMismatch, owner, loaded)
+	}
+	return id, nil
 }
 
 func validatePart(field string, v string) error {
@@ -73,7 +106,7 @@ func validatePart(field string, v string) error {
 
 // EnforceSubject 判定主体（用户或角色）能否对 obj 执行 act。主体不合法时返回 false 和 ErrInvalidSubject。
 func (e *Enforcer) EnforceSubject(s Subject, obj string, act string) (bool, error) {
-	id, err := s.ID()
+	id, err := e.subjectID(s)
 	if err != nil {
 		return false, err
 	}
