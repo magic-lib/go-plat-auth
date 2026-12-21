@@ -225,7 +225,8 @@ export function useApplicationHelmet(application: any) {
 }
 
 /** what the tab shows before an organization has been loaded */
-const DEFAULT_FAVICON = "https://cdn.casdoor.com/static/favicon.png";
+// "data:," shows no icon and fetches nothing, like the icon line of web/index.html
+const DEFAULT_FAVICON = "data:,";
 
 /**
  * The console's tab title and favicon, which follow the signed-in user's

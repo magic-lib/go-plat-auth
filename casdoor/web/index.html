@@ -2,11 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- routers/static_filter.go rewrites this exact URL to the organization's own
-         favicon, so the first paint is already branded; keep it byte-identical -->
-    <link rel="icon" href="https://cdn.casbin.org/img/favicon.png" />
-    <link rel="apple-touch-icon" href="https://cdn.casbin.org/img/favicon.png" />
-    <link rel="manifest" href="https://cdn.casbin.org/site/casdoor/manifest.json" />
+    <!-- routers/branding.go replaces this exact line with the organization's own favicon and
+         adds the manifest link; with no favicon configured the page loads no icon at all, and
+         nothing is fetched from outside this server; keep it byte-identical -->
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
     <meta name="description" content="Casdoor - An open-source Identity and Access Management (IAM) / Single-Sign-On (SSO) platform" />
@@ -171,7 +170,7 @@
          part of the bundle that just failed. -->
     <div id="root">
       <div id="casdoor-boot-fallback" role="status" aria-label="Loading">
-        <svg id="casdoor-boot-spinner" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg id="casdoor-boot-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-6.219-8.56" />
         </svg>
         <script>

@@ -1058,6 +1058,17 @@ func (c *ApiController) Login() {
 				return
 			}
 
+			// Face ID is switched on per organization: the login page hides it otherwise, and the backend refuses it too
+			faceOrganization, err := object.GetOrganization(util.GetId("admin", application.Organization))
+			if err != nil {
+				c.ResponseError(err.Error())
+				return
+			}
+			if faceOrganization == nil || !faceOrganization.EnableFaceId {
+				c.ResponseError(c.T("auth:The login method: login with face is not enabled for the application"))
+				return
+			}
+
 			faceIdProvider, err := object.GetFaceIdProviderByApplication(util.GetId(application.Owner, application.Name), "false", c.GetAcceptLanguage())
 			if err != nil {
 				c.ResponseError(err.Error())

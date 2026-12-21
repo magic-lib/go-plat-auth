@@ -1,32 +1,14 @@
 import * as Conf from "@/Conf";
-import {useIsDark} from "@/hooks/use-theme";
-import * as Setting from "@/lib/setting";
 
 /**
- * The default footer: "Powered by" followed by the Casdoor wordmark, which has a
- * light and a dark variant. The antd frontend renders the same image rather than
- * the word "Casdoor", and a deployment can replace the whole line through
- * `Conf.CustomFooter` or an organization's `footerHtml`. `dark` is for a footer
- * on a dark backdrop while the page itself is light.
+ * The default footer. It used to show "Powered by" with the Casdoor wordmark and
+ * a link to casdoor.org, both from outside this server; now it shows nothing
+ * unless the deployment sets `Conf.CustomFooter`. An application's `footerHtml`
+ * replaces it on the sign-in pages. `dark` is kept for the callers' sake.
  */
-export function PoweredBy({dark = false}: {dark?: boolean}) {
-  const isDark = useIsDark() || dark;
-
+export function PoweredBy(_props: {dark?: boolean}) {
   if (Conf.CustomFooter !== null) {
     return <>{Conf.CustomFooter}</>;
   }
-
-  return (
-    <span className="inline-flex items-center gap-1">
-      Powered by
-      <a href="https://casdoor.org" target="_blank" rel="noreferrer">
-        <img
-          src={Setting.getLogo([isDark ? "dark" : "light"])}
-          alt="Casdoor"
-          height={20}
-          className="h-5 w-auto pb-[3px]"
-        />
-      </a>
-    </span>
-  );
+  return null;
 }

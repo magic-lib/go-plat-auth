@@ -33,6 +33,13 @@
 | 2026-12-21 | `casdoor/object/login_mode.go`（新增）、`login_trust.go`、`permission_export.go`、`controllers/login_trust.go`、`routers/router.go`、`object/ormer.go` | 新表 `login_mode`（组织的账号模式：`Mixed` 默认 / `Exclusive`），接口 `GET /api/get-login-mode`、`POST /api/set-login-mode`；二选一的检查只在独占模式生效；导出新增 `loginMode`、`userOrganizations`（计入版本号） | 默认允许本组织账号和共享账号混用，需要时再切独占；合并上游时保留两行路由和建表 |
 | 2026-12-21 | `casdoor/web/src/pages/LoginTrustPage.tsx`、`backend/LoginTrustBackend.ts`、`hooks/use-options.ts`、`locales` | 「账号共享」页新增「账号模式」单选；角色、权限页用户下拉按 `userOrganizations` 列出 | 同上 |
 | 2026-12-21 | `casdoor/web/src/hooks/use-page-organization.ts`（新增）、`pages/LoginTrustPage.tsx`、`pages/MenuItemPage.tsx`、`pages/ApiItemPage.tsx` | 账号共享、菜单资源、接口资源三页跟随顶部选中的组织：顶部选了组织时页面直接用它、不再显示页面内的组织选择；顶部为「全部」时保留页面内选择（全局管理员），切换组织时清空域、模块、登录组织 | 同上 |
+| 2026-12-21 | `casdoor/web/index.html`、`routers/branding.go` | 默认图标改为 `<link rel="icon" href="data:," />`（不加载任何图标），去掉指向 cdn.casbin.org 的 apple-touch-icon 和 manifest；组织配了图标时整行替换为组织的图标，有应用时在 `</head>` 前补 manifest 链接；去掉启动动画 SVG 的命名空间地址 | 登录页不出现、不请求外网地址；合并上游时保留 |
+| 2026-12-21 | `casdoor/conf/conf.go`、`conf/app.conf`、`deploy/prod/app.conf.example` | `staticBaseUrl` 不再默认 `https://cdn.casbin.org`，默认为空（本服务） | 同上；为空时下发的前端文件里 cdn 地址也被替换成相对路径 |
+| 2026-12-21 | `casdoor/object/init.go`、`web/src/pages/defaults.ts`、`pages/organization-defaults.ts` | 初始化和新建组织、应用、用户时，图标、Logo、默认头像、首页地址不再填 Casdoor 的 cdn 地址，留空 | 同上 |
+| 2026-12-21 | `casdoor/web/src/lib/setting.tsx`、`components/auth/AuthLayout.tsx`、`components/layout/Sidebar.tsx`、`components/layout/PoweredBy.tsx`、`hooks/use-application-chrome.ts` | Logo 只用应用或组织自己配置的，没有就不显示（登录页不显示 Logo，侧边栏显示组织名）；去掉「Powered by Casdoor」及其图片和链接；未登录时不设置默认图标 | 用户要求：组织可以自己配置 Logo，没有就不展示 |
+| 2026-12-21 | `casdoor/web/src/components/common/LanguageSelect.tsx`、`components/common/RegionSelect.tsx`、`lib/setting.tsx` | 语言、国家地区、手机区号下拉去掉国旗图片，只显示文字（删除 `getCountryImage`） | 国旗图片来自 cdn |
+| 2026-12-21 | `casdoor/web/public/face-models/`（新增 7 个文件，约 7 MB）、`components/common/FaceRecognitionModal.tsx` | 人脸识别模型（tiny_face_detector、face_landmark_68、face_recognition，从 cdn.casbin.org/casdoor/models 下载）随镜像发布，从 `/face-models` 加载 | 面容ID 不依赖外网；目录不叫 `models`，避免和「模型」页面路由 `/models` 冲突 |
+| 2026-12-21 | `casdoor/object/organization.go`、`controllers/auth.go`、`web/src/pages/auth/LoginPage.tsx`、`pages/OrganizationEditPage.tsx`、`locales` | 组织新增「启用面容ID登录」开关（`enableFaceId`，默认关闭）：关闭时登录页隐藏「面容ID」，后端也拒绝面容ID登录；开启后还要应用的登录方式里有「Face ID」才显示 | 用户要求：面容ID 按组织配置 |
 
 ## 授权协议注意事项（导入时核对）
 
@@ -153,3 +160,8 @@
 登记跳过手工接口、两个模块登记到同一个域互不覆盖、登记项只能改名称且不能删、再次登记只替换本模块、手工项可改模块）；
 SDK 用应用凭证 `api.Register` + `api.Select` 登记成功，模块为空报错；建一条资源类型「接口」的权限（`/sdk/credit/:id` + `POST` 授权 alice），
 enforcer 判定 alice POST 允许、GET 拒绝、其他接口拒绝、bob 拒绝；接口资源页按模块分组、权限页下拉核对正常。测试数据已删除。
+
+本地验证登录页去外网（P0 环境，2026-12-21）：登录页 HTML 里只剩本服务地址（令牌签发方 `casdoor-issuer`）；浏览器打开登录页、展开语言菜单，没有任何外网请求，没有图片；
+「面容ID」在组织未开启时隐藏，后端用面容ID登录返回「未启用」；开启后显示「面容ID」页签；`/face-models/` 下的模型文件能取到，前端模型地址为 `/face-models`。
+P0 里内置组织的图标、默认头像，内置应用的 Logo、首页地址，admin 的头像原来是 cdn 地址，已清空。
+

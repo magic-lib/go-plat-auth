@@ -94,6 +94,7 @@ type Organization struct {
 	UseOrganizationIssuer  bool       `json:"useOrganizationIssuer"`
 	EnableTour             bool       `json:"enableTour"`
 	DisableSignin          bool       `json:"disableSignin"`
+	EnableFaceId           bool       `json:"enableFaceId"`
 	EnableExclusiveSignin  bool       `json:"enableExclusiveSignin"`
 	MaxSessions            int        `json:"maxSessions"`
 	DisableConsole         bool       `json:"disableConsole"`

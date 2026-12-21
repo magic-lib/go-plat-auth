@@ -115,6 +115,10 @@ function getSigninMethods(application: any, type: string) {
     if (Setting.isSigninMethodHidden(signinMethod)) {
       return;
     }
+    // Face ID is switched on per organization
+    if (signinMethod.name === "Face ID" && !application?.organizationObj?.enableFaceId) {
+      return;
+    }
     // on the device-approval page the device tab would loop back to itself
     if (type === "device" && signinMethod.name === "Device login") {
       return;

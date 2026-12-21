@@ -198,17 +198,6 @@ export function initCountries() {
   return countriesLib;
 }
 
-export function getCountryImage(country) {
-  return (
-    <img
-      src={`${StaticBaseUrl}/flag-icons/${country.code}.svg`}
-      alt={country.name}
-      height={20}
-      className="mr-2 inline-block h-5"
-    />
-  );
-}
-
 export function getAvatarPlaceholder(name, size = 40) {
   return (
     <div
@@ -279,42 +268,21 @@ export function getAlgorithmNames(themeData) {
   return algorithms;
 }
 
-export function getLogo(themes) {
-  if (themes.includes("dark")) {
-    return `${StaticBaseUrl}/img/casdoor-logo_1185x256_dark.png`;
-  } else {
-    return `${StaticBaseUrl}/img/casdoor-logo_1185x256.png`;
-  }
-}
-
-/**
- * Casdoor's own wordmark, which `object/init.go` stores as the built-in
- * organization's and application's logo. It is nearly black, so it disappears on
- * a dark sidebar — but it has a `_dark` twin, which `getLogo` returns.
- */
-function isDefaultCasdoorLogo(logo: string | undefined | null) {
-  return typeof logo === "string" && logo.endsWith("/img/casdoor-logo_1185x256.png");
-}
-
 /**
  * The logo to paint for the current theme: an explicit `logoDark` wins in dark
- * mode, an organization that never replaced Casdoor's default gets the dark
- * twin of it, and a real custom logo is left alone — the deployment chose it.
+ * mode. Only the organization's or application's own logo is used; with none
+ * configured this returns "" and no logo is shown, so nothing is loaded from
+ * Casdoor's CDN.
  */
 export function getThemedLogo(
   logo: string | undefined | null,
   logoDark: string | undefined | null,
   themes: string[],
 ) {
-  if (themes.includes("dark")) {
-    if (logoDark) {
-      return logoDark;
-    }
-    if (!logo || isDefaultCasdoorLogo(logo)) {
-      return getLogo(themes);
-    }
+  if (themes.includes("dark") && logoDark) {
+    return logoDark;
   }
-  return logo || getLogo(themes);
+  return logo || "";
 }
 
 
@@ -995,7 +963,6 @@ export function getCountryCodeOptions(countryCodes: any = undefined): any[] {
     itemLabel: (
       <span className="flex w-full items-center justify-between gap-2">
         <span className="flex items-center truncate">
-          {getCountryImage(country)}
           {country.name}
         </span>
         <span className="shrink-0 text-muted-foreground">{`+${country.phone}`}</span>

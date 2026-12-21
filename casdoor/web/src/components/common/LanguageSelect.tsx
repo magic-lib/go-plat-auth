@@ -46,11 +46,6 @@ export function LanguageSelect({languages, className, onLanguageChange}: Languag
               onLanguageChange?.(country.key);
             }}
           >
-            <img
-              src={`${Setting.StaticBaseUrl}/flag-icons/${country.country}.svg`}
-              alt={country.alt}
-              className="h-4 w-5 rounded-[2px] object-cover"
-            />
             {country.label}
           </DropdownMenuItem>
         ))}

@@ -228,16 +228,21 @@ export function AppSidebar({onNavigate}: {onNavigate?: () => void}) {
     <Sidebar collapsible="icon">
       <SidebarHeader className="h-14 justify-center border-b">
         <Link to="/" onClick={onNavigate} className="flex items-center overflow-hidden px-1">
-          {/* collapsed the organization's favicon fits where its wordmark does not */}
-          <img
-            src={collapsed ? organization?.favicon || siderLogo : siderLogo}
-            alt={organization?.displayName || "Casdoor"}
-            className={cn(
-              "object-contain",
-              collapsed ? "h-6 w-6 rounded" : "h-8 max-w-[160px]",
-              siderLogoOnLight && "rounded bg-white p-1",
-            )}
-          />
+          {/* collapsed the organization's favicon fits where its wordmark does not; with no logo
+              configured the organization's name is shown instead */}
+          {(collapsed ? organization?.favicon || siderLogo : siderLogo) ? (
+            <img
+              src={collapsed ? organization?.favicon || siderLogo : siderLogo}
+              alt={organization?.displayName || "Casdoor"}
+              className={cn(
+                "object-contain",
+                collapsed ? "h-6 w-6 rounded" : "h-8 max-w-[160px]",
+                siderLogoOnLight && "rounded bg-white p-1",
+              )}
+            />
+          ) : (
+            <span className="truncate text-sm font-semibold">{collapsed ? (organization?.displayName || "").slice(0, 1) : organization?.displayName}</span>
+          )}
         </Link>
       </SidebarHeader>
 

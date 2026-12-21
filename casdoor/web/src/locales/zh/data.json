@@ -1874,7 +1874,8 @@
     "Website URL - Tooltip": "组织的主页地址URL，该字段在Casdoor平台中未被使用",
     "What they may do": "允许的操作",
     "Widget items": "功能按钮",
-    "Widget items - Tooltip": "小部件中显示的项目"
+    "Widget items - Tooltip": "小部件中显示的项目",
+    "Enable Face ID login": "启用面容ID登录"
   },
   "pam": {
     "Access granted": "已获得访问权限",

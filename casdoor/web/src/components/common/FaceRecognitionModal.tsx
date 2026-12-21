@@ -56,7 +56,8 @@ export function FaceRecognitionModal({visible, withImage, captureImage, onOk, on
     if (!visible || modelsLoaded) {
       return;
     }
-    const modelUrl = `${Setting.StaticBaseUrl}/casdoor/models`;
+    // bundled in web/public/face-models, so nothing is loaded from outside this server
+    const modelUrl = "/face-models";
     Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl),
       faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
