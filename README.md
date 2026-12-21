@@ -320,35 +320,7 @@ claims, ok := middleware.ClaimsFromContext(r.Context())
 
 #### 登记接口资源（可选，建议）
 
-登记后，管理员在权限页资源类型选「**接口**」，就能按「模块 / 名称（方法 路径）」下拉选择接口，不用手输路径；
-「Casbin 权限管理 → 接口资源」页可以按域、模块筛选和搜索。**登记哪些接口由开发决定**，SDK 不会自动扫描。
-
-```go
-import "github.com/magic-lib/go-plat-auth/sdk/api"
-
-// 方式一：明确列出要登记的接口。模块名必填，按业务划分（如「信审」「订单」），界面按模块分组。
-_, err := api.Register(ctx, c, "credit", "信审", []api.Item{
-	{Method: "GET", Path: "/api/credit/list", Name: "信审列表"},
-	{Method: "POST", Path: "/api/credit/:id/approve", Name: "审批"},
-})
-
-// 方式二：从 gin 路由表里按条件挑选（例如 B 端服务只登记 /admin/ 下的接口），名称用映射表补上
-routes := []api.Route{}
-for _, r := range engine.Routes() {
-	routes = append(routes, api.Route{Method: r.Method, Path: r.Path})
-}
-items := api.Select(routes, api.PathPrefix("/admin/credit/"), map[string]string{
-	"GET /admin/credit/list": "信审列表",
-})
-_, err = api.Register(ctx, c, "credit", "信审后台", items)
-```
-
-- **按「域 + 模块」替换**：每次登记只替换该模块上次登记的接口，代码里删掉的接口下次登记时自动删除；
-  同一个组织的 C 端、B 端服务登记到同一个域的不同模块，互不覆盖。
-- 路径写路由模板（如 `/api/credit/:id`），和中间件 `keyMatch2` 的判定一致；同一路径的不同方法是不同接口，可以分别授权。
-- 管理员也可以在「接口资源」页手工添加接口（例如服务上线前先配权限）。手工添加的优先：之后登记同一接口时跳过。
-  系统登记的接口在后台只能改名称，下次登记会改回代码里的名称。
-- 登记只影响权限页的下拉，不参与判定；没登记的接口也可以用资源类型「自定义」手填路径授权。
+把要单独授权的接口登记到 Casdoor 后，管理员在权限页可以从下拉里选接口，不用手输路径。完整用法见「11. 接口权限：每个接口单独授权」。
 
 ### 4. 权限变更后立即生效（可选）
 
@@ -786,6 +758,124 @@ ok, err := enf.EnforceSubject(enforcer.Subject{
 | `Subject{Organization: "zamloan", Env: "test", Name: "alice"}` | `zamloan-test/alice` | 依次查 `zamloan-test/alice`、`zamloan/alice`、`hr/alice` | 依次查 `zamloan/alice`、`hr/alice` |
 | `Subject{Organization: "zamloan", Env: "test", Name: "credit_auditor", Kind: enforcer.KindRole}` | `role:zamloan-test/credit_auditor` | 同左 | 同左 |
 
+### 11. 接口权限：每个接口单独授权（接口资源）
+
+每个接口（方法 + 路径）都可以单独授权，例如信审员能调 `GET /api/credit/list`，只有组长能调 `POST /api/credit/:id/approve`。
+菜单和接口分开配：菜单决定看不看得见（见第 8 节），接口决定能不能调，后端以接口权限为准。
+
+| 步骤 | 谁做 | 做什么 |
+|---|---|---|
+| 1. 登记接口 | 开发 | 服务启动时用 `api.Register` 把要授权的接口登记到 Casdoor，按模块分组 |
+| 2. 查看、补充 | 管理员 | 「Casbin 权限管理 → 接口资源」页按域、模块查看；服务还没上线时可以先手工添加 |
+| 3. 配置权限 | 管理员 | 权限页资源类型选「接口」，从下拉选接口和方法，授权给角色 |
+| 4. 判定 | SDK | 中间件按「用户 + 请求路径 + 方法」判定，**代码不用改**（第 3 节的中间件） |
+
+登记只决定权限页的下拉里有哪些接口，不参与判定：没登记的接口照样可以用资源类型「自定义」手填路径授权。
+
+#### 11.1 代码：登记接口
+
+**登记哪些接口由开发决定**，SDK 不会自动扫描全部路由。例如同一个组织的 C 端服务和 B 端服务，各自只登记自己的接口。
+
+```go
+import "github.com/magic-lib/go-plat-auth/sdk/api"
+
+// c 是第 3 节创建的 *client.Client。在路由注册完成后、服务开始监听前调用一次。
+func registerApis(ctx context.Context, c *client.Client) {
+	// 方式一：明确列出要登记的接口
+	n, err := api.Register(ctx, c, "credit", "信审", []api.Item{
+		{Method: "GET", Path: "/api/credit/list", Name: "信审列表"},
+		{Method: "GET", Path: "/api/credit/:id", Name: "信审详情"},
+		{Method: "POST", Path: "/api/credit/:id/approve", Name: "审批"},
+	})
+	if err != nil {
+		// 登记失败只影响权限页的下拉，不影响鉴权，记录日志即可，不必阻止服务启动
+		log.Printf("register apis: %v", err)
+		return
+	}
+	log.Printf("registered %d apis", n)
+}
+```
+
+```go
+// 方式二：从 gin 路由表里按条件挑选，名称用映射表补上（没写名称的在界面上显示路径）
+routes := []api.Route{}
+for _, r := range engine.Routes() {
+	routes = append(routes, api.Route{Method: r.Method, Path: r.Path})
+}
+items := api.Select(routes, api.PathPrefix("/admin/credit/"), map[string]string{
+	"GET /admin/credit/list":         "信审列表",
+	"POST /admin/credit/:id/approve": "审批",
+})
+_, err := api.Register(ctx, c, "credit", "信审后台", items)
+```
+
+`api.Select` 的第二个参数是过滤条件，可以用 `api.PathPrefix(...)`，也可以自己写 `func(api.Route) bool`；传 `nil` 表示全部保留。
+
+| 参数 | 说明 |
+|---|---|
+| 域 | 与 `enforcer.Config.Domain` 一致，例如 `credit`；权限也配在这个域 |
+| 模块 | **必填**，按业务划分，例如「信审」「订单」「信审后台」；界面按模块分组、筛选 |
+| 方法 | `GET`、`POST`、`PUT`、`PATCH`、`DELETE`、`HEAD`、`OPTIONS`，大小写都可以，存为大写 |
+| 路径 | 路由模板，以 `/` 开头，例如 `/api/credit/:id`；要和服务收到的请求路径一致（服务挂在网关前缀后面时，按服务实际收到的路径写） |
+| 名称 | 给管理员看的说明，可以不填 |
+
+登记规则：
+
+- **按「域 + 模块」整体替换**：每次登记只替换这个模块上次登记的接口，代码里删掉的接口下次登记时自动删除；
+  其他模块不受影响，所以 C 端、B 端服务可以登记到同一个域的不同模块。
+- 同一路径的不同方法是不同的接口，可以分别授权。
+- 同一个接口已经被手工添加，或者已经被其他模块登记过时，跳过不登记；返回值是实际登记的数量。
+- 账号共享时（见 10.2），用登录组织的应用凭证也可以给本组织登记。
+
+#### 11.2 管理端：接口资源页
+
+「Casbin 权限管理 → 接口资源」，先选组织：
+
+- 上方可以按域、模块筛选，也可以搜索路径或名称；列表按「域 → 模块」分组，每行显示方法、路径、名称、来源。
+- **添加接口**：填域、模块、方法、路径、名称、排序。适合服务还没上线时先配权限，或补登记代码里没登记的接口。
+
+| 来源 | 怎么来的 | 可以改 | 可以删 |
+|---|---|---|---|
+| 系统登记 | 业务系统调用 `api.Register` | 只能改名称，下次登记会改回代码里的名称 | 不能删；代码里去掉后，下次登记自动删除 |
+| 手工添加 | 在本页添加 | 模块、名称、排序（方法和路径不能改，要改就删掉重加） | 可以删 |
+
+手工添加的优先：之后业务系统登记同一个接口时跳过，以手工的为准。想交给业务系统维护，先删掉手工的再登记。
+
+#### 11.3 管理端：给角色配接口权限
+
+「Casbin 权限管理 → 权限 → 添加」：
+
+| 界面字段 | 填法 |
+|---|---|
+| 包含角色 | 授权给哪些角色 |
+| 包含域 | 登记接口时用的域，例如 `credit`；填了域之后，下拉里才只显示这个域的接口 |
+| 模型 | `zamloan/rbac-dom` |
+| 资源类型 | **接口** |
+| 资源 | 从下拉选，显示为「模块 / 名称（方法 路径）」，可以按模块、名称或路径搜索，可多选；「全部」即 `*` |
+| 动作 | 只列出所选接口支持的方法，可多选；「全部」即 `*` |
+| 效果 | 允许（拒绝用于从大范围里排除个别接口） |
+
+示例：
+
+| 角色 | 资源 | 动作 | 效果 |
+|---|---|---|---|
+| 信审员 | 信审 / 信审列表（`/api/credit/list`）、信审 / 信审详情（`/api/credit/:id`） | `GET` | 能查看，不能审批 |
+| 信审组长 | 信审 / 审批（`/api/credit/:id/approve`） | `POST` | 再加一条：能审批 |
+| 信审管理员 | 全部（`*`） | 全部（`*`） | 本域所有接口 |
+
+- 一个人属于多个角色时，权限合并；同一个接口既有允许又有拒绝时，拒绝优先。
+- 一条权限里的资源和动作是交叉组合：选了两个路径和 `GET`、`POST` 两个方法，就是 4 个接口都允许。
+  只想授权其中一部分时，拆成多条权限。
+- 路径按 `keyMatch2` 匹配：`/api/credit/:id` 匹配 `/api/credit/123`，不匹配 `/api/credit/123/approve`。
+- 保存后，用 SDK 的系统一般 30 秒内生效（部署了中转），最长 60 秒。
+
+#### 11.4 常见问题
+
+- **权限页下拉里找不到刚登记的接口**：确认权限的「包含域」和登记时的域一致；刷新权限编辑页。
+- **代码里改了接口路径**：下次登记后，旧路径从清单里删除。已配置的权限里，旧路径标「已失效」，照常导出，需要管理员手动换成新路径。
+- **两个服务登记了同一个接口**：先登记的生效，后登记的跳过。每个接口只归一个模块，模块划分要和服务对应。
+- **还没接 SDK 的系统**：可以先在接口资源页手工添加接口，或者直接用资源类型「自定义」手填路径。
+
 ## 三、管理端配置（Casdoor 界面）
 
 用 `built-in/admin` 登录 Casdoor。对应关系：
@@ -872,7 +962,7 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 | 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
 | 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
 | 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
-| 资源类型 | 接口权限选「**接口**」（从登记的接口资源中选，见上文「登记接口资源」），未登记的接口选「**自定义**」手填；菜单权限选「**菜单**」（见上文「菜单权限」） | 接口 |
+| 资源类型 | 接口权限选「**接口**」（从登记的接口资源中选，见第二部分「11. 接口权限」），未登记的接口选「**自定义**」手填；菜单权限选「**菜单**」（见上文「菜单权限」） | 接口 |
 | 资源 | 「接口」：从下拉选路径，可多选，「全部」即 `*`；「自定义」：输入后按回车，可填多个 | `/api/credit/list` |
 | 动作 | 「接口」：从所选接口的方法里选，或选「全部」；「自定义」：手动输入后按回车，HTTP 方法要**大写** | `GET` |
 | 效果 | 允许 / 拒绝 | 允许 |
