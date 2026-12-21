@@ -24,6 +24,7 @@ import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/c
 import {ConfirmButton} from "@/components/common/ConfirmButton";
 import {SearchableSelect} from "@/components/common/SearchableSelect";
 import {useAccount} from "@/hooks/use-account";
+import {usePageOrganization} from "@/hooks/use-page-organization";
 import {useOrganizationOptions} from "@/hooks/use-options";
 import * as MenuItemBackend from "@/backend/MenuItemBackend";
 import * as Setting from "@/lib/setting";
@@ -66,17 +67,14 @@ export default function MenuItemPage() {
   const {account} = useAccount();
   const isGlobalAdmin = Setting.isAdminUser(account);
   const organizations = useOrganizationOptions();
-  const [organizationName, setOrganizationName] = React.useState("");
   const [domain, setDomain] = React.useState("");
   const [items, setItems] = React.useState<MenuItem[]>([]);
   const [tick, setTick] = React.useState(0);
   const [editing, setEditing] = React.useState<{item: MenuItem; isNew: boolean} | null>(null);
 
-  React.useEffect(() => {
-    if (account && !organizationName) {
-      setOrganizationName(Setting.getRequestOrganization(account));
-    }
-  }, [account, organizationName]);
+  const {organizationName, setOrganizationName, followsHeader} = usePageOrganization(() => {
+    setDomain("");
+  });
 
   React.useEffect(() => {
     if (!organizationName) {
@@ -137,14 +135,11 @@ export default function MenuItemPage() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{i18next.t("menuItem:Menu resources")}</h1>
-        {isGlobalAdmin ? (
+        {isGlobalAdmin && !followsHeader ? (
           <SearchableSelect
             className="w-64"
             value={organizationName}
-            onChange={(value) => {
-              setOrganizationName(value);
-              setDomain("");
-            }}
+            onChange={setOrganizationName}
             options={organizations}
             placeholder={i18next.t("loginTrust:Choose an organization")}
           />
