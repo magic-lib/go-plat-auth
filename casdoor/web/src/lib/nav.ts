@@ -124,6 +124,7 @@ export function getNavGroups(account: Account | null | undefined): NavGroup[] {
       {key: "/permissions", label: i18next.t("general:Permissions")},
       {key: "/login-trusts", label: i18next.t("loginTrust:Account sharing")},
       {key: "/menu-items", label: i18next.t("menuItem:Menu resources")},
+      {key: "/api-items", label: i18next.t("apiItem:API resources")},
       {key: "/access-reviews", label: i18next.t("edition:Access reviews")},
       {key: "/models", label: i18next.t("general:Models")},
       {key: "/adapters", label: i18next.t("general:Adapters")},

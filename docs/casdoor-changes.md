@@ -21,6 +21,9 @@
 | 2026-12-21 | `casdoor/object/menu_item.go`、`menu_item_test.go` | `menu_item` 新增 `source` 列（`Manual`/`Sdk`）；登记只替换 `Sdk` 的（旧数据 `source` 为空视为 `Sdk`），跳过与手工同名的编码；新增 `AddMenuItem`、`UpdateMenuItem`、`DeleteMenuItem` 及上级校验（同域、不成环） | 菜单资源可以在后台手工添加，也可以由业务系统登记，互不覆盖 |
 | 2026-12-21 | `casdoor/controllers/menu_item.go`、`routers/router.go` | 新增 `POST /api/add-menu-item`、`update-menu-item`、`delete-menu-item` | 同上；合并上游时保留这三行路由 |
 | 2026-12-21 | `casdoor/web/src/pages/MenuItemPage.tsx`（新增）、`backend/MenuItemBackend.ts`、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales` | 新页面「Casbin 权限管理 → 菜单资源」：按组织、域查看树形菜单和来源，手工添加、编辑、删除；`deploy/init_data.json` 导航加入 `/menu-items` | 同上 |
+| 2026-12-21 | `casdoor/object/api_item.go`、`api_item_test.go`（新增）、`object/ormer.go` | 新表 `api_item`（主键 组织、域、方法、路径；模块、名称、排序、来源），`GetApiItems`、`RegisterApiItems`（事务内按「域 + 模块」替换系统登记的，跳过手工添加和其他模块的同一接口）、`AddApiItem`、`UpdateApiItem`、`DeleteApiItem` | 业务系统的接口可登记或手工添加，权限页「接口」资源类型据此下拉；单独建表是因为菜单编码常常就是路由路径 |
+| 2026-12-21 | `casdoor/controllers/api_item.go`（新增）、`routers/router.go`、`authz/login_trust.go` | 新增 `GET /api/get-api-items`、`POST /api/register-api-items`、`add-api-item`、`update-api-item`、`delete-api-item`；账号共享时登录组织的应用也可调用查询、登记两个接口 | 同上；合并上游时保留这五行路由 |
+| 2026-12-21 | `casdoor/web/src/pages/ApiItemPage.tsx`（新增）、`backend/ApiItemBackend.ts`（新增）、`pages/PermissionEditPage.tsx`、`lib/enum-labels.tsx`、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales` | 新页面「Casbin 权限管理 → 接口资源」：按域、模块分组，可筛选、搜索、手工增删改；权限页新增资源类型 `Endpoint`（「接口」），资源从清单选路径，动作从所选接口的方法里选；`deploy/init_data.json` 导航加入 `/api-items` | 同上 |
 | 2026-12-21 | `casdoor/object/login_trust.go`、`login_trust_test.go`（新增）、`object/ormer.go` | 新表 `login_trust`（主键 申请组织、登录组织），申请、审批（通过/拒绝/撤销）、撤回；`a.sync(new(LoginTrust))` 建表 | 账号共享：一个组织申请使用另一个组织的账号，登录组织审批 |
 | 2026-12-21 | `casdoor/controllers/login_trust.go`（新增）、`routers/router.go` | 接口 `get-login-trusts`、`get-login-trust-requests`、`apply-login-trust`、`review-login-trust`、`delete-login-trust`，新增 5 行路由 | 同上；请求体 `owner` 是操作方组织，沿用 Casdoor 的组织管理员鉴权；合并上游时保留这几行 |
 | 2026-12-21 | `casdoor/object/role.go`、`object/permission.go`（`checkPermissionValid`） | 角色、权限保存时检查用户来源：没有共享时只能是本组织的用户，共享生效后只能是登录组织的用户；角色、权限里有本组织用户时不能申请、不能通过 | 自己的账号和共享账号二选一，混用分不清登录来源 |
@@ -96,6 +99,26 @@
 本地验证（P0 环境，2026-12-21）：启动后自动建表；`app-credit` 凭证登记 `zamloan` 成功、登记 `built-in` 被拒绝；
 「菜单」类型的权限下拉显示层级路径、名称可搜索、不能手输、未登记编码标「已失效」；SDK 按该权限过滤菜单结果正确。
 
+## 新增接口：接口资源登记
+
+**POST /api/register-api-items**：用请求体替换一个域里某个模块由业务系统登记的接口（事务内先删后插，来源记为 `Sdk`）。
+
+```json
+{"owner": "zamloan", "domain": "credit", "module": "信审", "items": [
+  {"method": "GET", "path": "/api/credit/list", "name": "信审列表"},
+  {"method": "POST", "path": "/api/credit/:id/approve", "name": "审批"}
+]}
+```
+
+- 校验：组织存在；域、模块不能为空；方法只能是 GET、POST、PUT、PATCH、DELETE、HEAD、OPTIONS（不区分大小写，存为大写）；路径以 `/` 开头；同一方法 + 路径不能重复。
+- 只替换本模块系统登记的；手工添加的、其他模块已登记的同一接口跳过。返回实际登记的数量。`items` 为空会清空该模块系统登记的接口。
+- 鉴权同菜单登记（按请求体的 `owner`）。
+
+**GET /api/get-api-items?owner=&domain=&module=**：按域、模块、登记顺序返回，`domain`、`module` 可不传。
+
+**手工维护**（请求体是一个接口 `{"owner","domain","method","path","module","name","sort"}`）：`add-api-item` 手工添加（模块、名称必填）；
+`update-api-item` 手工的可改模块、名称、排序，系统登记的只能改名称；`delete-api-item` 只能删手工的。
+
 ## 账号共享（login_trust）
 
 一个组织（例如 `zamloan-test`）申请使用另一个组织（例如 `zamloan`）的账号，由登录组织的管理员审批；
@@ -124,3 +147,8 @@
 导出同时包含本组织和 `zamloan` 的用户，`userOrganizations` 为 `[zamloan-test, zamloan]`；有本组织用户时切独占被拒，移除后可切；
 独占下不能给本组织用户授权，导出 `userOrganizations` 为 `[zamloan]`；未知模式被拒。SDK 实测 `UserOrganizations()` 为本组织在前，
 混用下 bob、carol 允许、alice 拒绝，中间件 GET 200、POST 403。界面「账号模式」单选显示正常。测试数据已删除。
+
+本地验证接口资源（P0 环境，2026-12-21）：接口脚本 14 项通过（手工添加、重复/非法方法/缺模块报错、登记缺模块报错、
+登记跳过手工接口、两个模块登记到同一个域互不覆盖、登记项只能改名称且不能删、再次登记只替换本模块、手工项可改模块）；
+SDK 用应用凭证 `api.Register` + `api.Select` 登记成功，模块为空报错；建一条资源类型「接口」的权限（`/sdk/credit/:id` + `POST` 授权 alice），
+enforcer 判定 alice POST 允许、GET 拒绝、其他接口拒绝、bob 拒绝；接口资源页按模块分组、权限页下拉核对正常。测试数据已删除。

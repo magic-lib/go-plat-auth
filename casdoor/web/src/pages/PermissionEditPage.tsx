@@ -19,6 +19,7 @@ import {
 import * as AdapterBackend from "@/backend/AdapterBackend";
 import * as AgentBackend from "@/backend/AgentBackend";
 import * as MenuItemBackend from "@/backend/MenuItemBackend";
+import * as ApiItemBackend from "@/backend/ApiItemBackend";
 import * as ModelBackend from "@/backend/ModelBackend";
 import * as PermissionBackend from "@/backend/PermissionBackend";
 import * as ServerBackend from "@/backend/ServerBackend";
@@ -58,6 +59,7 @@ export default function PermissionEditPage() {
   const [servers, setServers] = React.useState<any[]>([]);
   const [agents, setAgents] = React.useState<any[]>([]);
   const [menuItems, setMenuItems] = React.useState<any[]>([]);
+  const [apiItems, setApiItems] = React.useState<any[]>([]);
 
   React.useEffect(() => {
     if (!organizationName) {
@@ -88,6 +90,11 @@ export default function PermissionEditPage() {
         setMenuItems(res.data ?? []);
       }
     });
+    ApiItemBackend.getApiItems(organizationName).then((res: any) => {
+      if (res.status === "ok") {
+        setApiItems(res.data ?? []);
+      }
+    });
   }, [organizationName]);
 
   /** "<server>/<tool>" of the MCP servers of the organization, with "*" for all tools of a server */
@@ -103,6 +110,47 @@ export default function PermissionEditPage() {
   };
   const isMcpTool = (ctx: any) => ctx.record.resourceType === "MCP tool";
   const isMenu = (ctx: any) => ctx.record.resourceType === "Menu";
+  const isEndpoint = (ctx: any) => ctx.record.resourceType === "Endpoint";
+
+  /** go-plat-auth: the APIs of the domains of the permission; the path is the resource and the method the action */
+  const endpointItems = (ctx: any) => {
+    const domains: string[] = ctx.record.domains ?? [];
+    return apiItems.filter((item) => domains.length === 0 || domains.includes(item.domain));
+  };
+  const endpointOptions = (ctx: any) => {
+    const byPath = new Map<string, any[]>();
+    for (const item of endpointItems(ctx)) {
+      byPath.set(item.path, [...(byPath.get(item.path) ?? []), item]);
+    }
+    const options: {value: string; label: string; keywords?: string}[] = [{value: "*", label: i18next.t("general:All")}];
+    for (const [path, items] of byPath) {
+      const modules = Array.from(new Set(items.map((item) => item.module))).join("、");
+      const names = Array.from(new Set(items.map((item) => item.name).filter(Boolean))).join("、");
+      const methods = items.map((item) => item.method).join(",");
+      const label = names ? `${modules} / ${names} (${methods} ${path})` : `${modules} / ${methods} ${path}`;
+      options.push({value: path, label, keywords: label});
+    }
+    // paths the permission already has but no system registers any more stay visible, so that they can be removed
+    for (const path of ctx.record.resources ?? []) {
+      if (!byPath.has(path) && path !== "*") {
+        byPath.set(path, []);
+        options.push({value: path, label: `${path} (${i18next.t("permission:Not registered")})`});
+      }
+    }
+    return options;
+  };
+  /** the methods of the chosen APIs, or of all the APIs of the domains when none or "*" is chosen */
+  const endpointActionOptions = (ctx: any) => {
+    const resources: string[] = ctx.record.resources ?? [];
+    const items = endpointItems(ctx).filter((item) => resources.length === 0 || resources.includes("*") || resources.includes(item.path));
+    const methods = new Set<string>(items.map((item) => item.method));
+    for (const action of ctx.record.actions ?? []) {
+      if (action !== "*") {
+        methods.add(action);
+      }
+    }
+    return [{value: "*", label: i18next.t("general:All")}, ...Array.from(methods).sort().map((method) => ({value: method, label: method}))];
+  };
 
   /** go-plat-auth: the menu codes registered for the domains of the permission, labelled with their path in the menu tree */
   const menuOptions = (ctx: any) => {
@@ -212,7 +260,7 @@ export default function PermissionEditPage() {
       options: (ctx) =>
         ctx.record.resourceType === "API"
           ? Setting.getApiPaths().map((path: string) => ({value: path, label: path}))
-          : isMcpTool(ctx) ? mcpToolOptions() : isMenu(ctx) ? menuOptions(ctx) : [{value: "*", label: i18next.t("general:All")}, ...applications],
+          : isMcpTool(ctx) ? mcpToolOptions() : isMenu(ctx) ? menuOptions(ctx) : isEndpoint(ctx) ? endpointOptions(ctx) : [{value: "*", label: i18next.t("general:All")}, ...applications],
     },
     {
       type: "multiselect",
@@ -222,7 +270,9 @@ export default function PermissionEditPage() {
       options: (ctx) =>
         isMenu(ctx)
           ? [{value: "view", label: i18next.t("permission:View")}, {value: "*", label: i18next.t("general:All")}]
-          : enumOptions(ctx.record.resourceType === "API" ? PERMISSION_API_ACTIONS : isMcpTool(ctx) ? PERMISSION_MCP_ACTIONS : PERMISSION_ACTIONS),
+          : isEndpoint(ctx)
+            ? endpointActionOptions(ctx)
+            : enumOptions(ctx.record.resourceType === "API" ? PERMISSION_API_ACTIONS : isMcpTool(ctx) ? PERMISSION_MCP_ACTIONS : PERMISSION_ACTIONS),
     },
     {
       type: "custom",

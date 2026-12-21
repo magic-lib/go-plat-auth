@@ -268,6 +268,38 @@ claims, ok := middleware.ClaimsFromContext(r.Context())
 可用 `Options.OnDenied` 改成本系统统一的错误格式。也可以不用中间件，直接调用 `enf.EnforceSubject(enforcer.Subject{Organization: "zamloan", Name: "alice"}, 资源, 动作)` 做按钮级、数据级判定；
 组织和名称分开传入，为空、带 `/` 或首尾空格时返回 `enforcer.ErrInvalidSubject`。
 
+#### 登记接口资源（可选，建议）
+
+登记后，管理员在权限页资源类型选「**接口**」，就能按「模块 / 名称（方法 路径）」下拉选择接口，不用手输路径；
+「Casbin 权限管理 → 接口资源」页可以按域、模块筛选和搜索。**登记哪些接口由开发决定**，SDK 不会自动扫描。
+
+```go
+import "github.com/magic-lib/go-plat-auth/sdk/api"
+
+// 方式一：明确列出要登记的接口。模块名必填，按业务划分（如「信审」「订单」），界面按模块分组。
+_, err := api.Register(ctx, c, "credit", "信审", []api.Item{
+	{Method: "GET", Path: "/api/credit/list", Name: "信审列表"},
+	{Method: "POST", Path: "/api/credit/:id/approve", Name: "审批"},
+})
+
+// 方式二：从 gin 路由表里按条件挑选（例如 B 端服务只登记 /admin/ 下的接口），名称用映射表补上
+routes := []api.Route{}
+for _, r := range engine.Routes() {
+	routes = append(routes, api.Route{Method: r.Method, Path: r.Path})
+}
+items := api.Select(routes, api.PathPrefix("/admin/credit/"), map[string]string{
+	"GET /admin/credit/list": "信审列表",
+})
+_, err = api.Register(ctx, c, "credit", "信审后台", items)
+```
+
+- **按「域 + 模块」替换**：每次登记只替换该模块上次登记的接口，代码里删掉的接口下次登记时自动删除；
+  同一个组织的 C 端、B 端服务登记到同一个域的不同模块，互不覆盖。
+- 路径写路由模板（如 `/api/credit/:id`），和中间件 `keyMatch2` 的判定一致；同一路径的不同方法是不同接口，可以分别授权。
+- 管理员也可以在「接口资源」页手工添加接口（例如服务上线前先配权限）。手工添加的优先：之后登记同一接口时跳过。
+  系统登记的接口在后台只能改名称，下次登记会改回代码里的名称。
+- 登记只影响权限页的下拉，不参与判定；没登记的接口也可以用资源类型「自定义」手填路径授权。
+
 ### 4. 权限变更后立即生效（可选）
 
 各业务系统订阅：
@@ -790,13 +822,13 @@ m = g(r.sub, p.sub, r.dom) && r.dom == p.dom && keyMatch2(r.obj, p.obj) && (r.ac
 | 包含角色 | 授权给哪些角色（也可以在「包含用户」直接选用户，但建议都走角色） | 信审员（zamloan/credit_auditor） |
 | 包含域 | 系统编码，与 SDK 的 Domain 一致；输入后按回车 | `credit` |
 | 模型 | 按上面「选哪个模型」选，同一个域只用一个模型 | `zamloan/rbac-dom` |
-| 资源类型 | 接口权限选「**自定义**」；菜单权限选「**菜单**」（见上文「菜单权限」） | 自定义 |
-| 资源 | 输入后按回车，可填多个 | `/api/credit/*` |
-| 动作 | 手动输入后按回车，可填多个；HTTP 方法要**大写** | `GET` |
+| 资源类型 | 接口权限选「**接口**」（从登记的接口资源中选，见上文「登记接口资源」），未登记的接口选「**自定义**」手填；菜单权限选「**菜单**」（见上文「菜单权限」） | 接口 |
+| 资源 | 「接口」：从下拉选路径，可多选，「全部」即 `*`；「自定义」：输入后按回车，可填多个 | `/api/credit/list` |
+| 动作 | 「接口」：从所选接口的方法里选，或选「全部」；「自定义」：手动输入后按回车，HTTP 方法要**大写** | `GET` |
 | 效果 | 允许 / 拒绝 | 允许 |
 | 已启用 | 打开（未启用的权限不会导出） | |
 
-- 资源类型不要选「API」：它的下拉里是 Casdoor 自己的接口（如 `/api/get-users`），不是业务系统的接口。
+- 资源类型不要选「API」：它的下拉里是 Casdoor 自己的接口（如 `/api/get-users`），不是业务系统的接口；业务系统的接口选「接口」。
 - 动作不要选下拉里的「读 / 写 / 管理」：那是 Casdoor 的预设动作，和请求的 HTTP 方法对不上。
 - `rbac-dom` 的路径写法：`/api/credit/list` 只匹配这一个；`/api/credit/*` 匹配其下任意多级，但不匹配 `/api/credit` 本身；`/api/order/:id` 只匹配一级。区分大小写，不含域名和 `?` 后的参数。
 - 编辑页隐藏了用不到的字段（包含群组、适配器、申请者、审批者、审批时间、状态），见 `docs/casdoor-changes.md`。

@@ -65,6 +65,7 @@ function getNavItemNodes(): TreeNode[] {
             {key: "/permissions", title: i18next.t("general:Permissions")},
             {key: "/login-trusts", title: i18next.t("loginTrust:Account sharing")},
             {key: "/menu-items", title: i18next.t("menuItem:Menu resources")},
+            {key: "/api-items", title: i18next.t("apiItem:API resources")},
             {key: "/models", title: i18next.t("general:Models")},
             {key: "/adapters", title: i18next.t("general:Adapters")},
             {key: "/enforcers", title: i18next.t("general:Enforcers")},
