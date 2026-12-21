@@ -107,6 +107,12 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 		return false, errors.New(i18n.Translate(lang, "auth:Unauthorized operation"))
 	}
 
+	// go-plat-auth：成员只能是本组织或已获准共享账号的登录组织的用户
+	err = checkSubjectUsers(role.Owner, role.Users)
+	if err != nil {
+		return false, err
+	}
+
 	renameRole := name != role.Name
 	// go-plat-auth：改名后的角色名不能与同组织的用户名相同
 	if renameRole {
@@ -162,6 +168,12 @@ func UpdateRole(id string, role *Role, isGlobalAdmin bool, lang string) (bool, e
 func AddRole(role *Role) (bool, error) {
 	// go-plat-auth：角色名不能与同组织的用户名相同
 	err := checkRoleNameNotUser(role.Owner, role.Name)
+	if err != nil {
+		return false, err
+	}
+
+	// go-plat-auth：成员只能是本组织或已获准共享账号的登录组织的用户
+	err = checkSubjectUsers(role.Owner, role.Users)
 	if err != nil {
 		return false, err
 	}

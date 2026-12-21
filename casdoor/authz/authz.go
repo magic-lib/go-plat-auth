@@ -268,6 +268,15 @@ func IsAllowed(subOwner string, subName string, method string, urlPath string, o
 		if appUser.IsGlobalAdmin() || appUser.Owner == objOwner {
 			return true, nil
 		}
+
+		// go-plat-auth：objOwner 已获准共享 appOwner 的账号时，可调用策略导出、菜单查询、菜单登记
+		trusted, err := isAllowedByLoginTrust(appUser.Owner, urlPath, objOwner)
+		if err != nil {
+			return false, err
+		}
+		if trusted {
+			return true, nil
+		}
 	}
 
 	user, err := object.GetUser(util.GetId(subOwner, subName))

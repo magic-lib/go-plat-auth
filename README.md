@@ -618,23 +618,25 @@ SDK 判定时**不访问 Casdoor**，每个请求、每个人的判定都在本�
 - **内存**：规则条数大约是「权限 × 资源 × 动作 × 域」加上成员关系条数。几千个用户、几百个菜单是几万条短字符串，几 MB 内存；
   规则多到几十万条时重新加载会变慢，但只在规则有变化时发生。
 
-### 10. 多环境：一套 Casdoor 配置 test、pro 等多个业务环境
+### 10. 多环境与账号共享
 
-每个业务环境在 Casdoor 里是**一个独立的组织**，名称为 `组织名-环境`，例如 `zamloan-test`、`zamloan-pro`。
-环境名原样使用，叫 `pro` 还是 `release` 都可以，SDK 不做转换。各环境的用户、角色、角色成员、权限、应用完全独立，
-所以同一个人可以在 test 是管理员、在正式环境只是普通员工，test 的账号也登录不了正式环境。
+#### 10.1 多环境：一套 Casdoor 配置 test、pro 等多个业务环境
 
-业务系统代码不用改，每个环境只换配置里的环境名和应用凭证：
+每个业务环境的角色和权限放在一个独立的组织里，名称为 `组织名-环境`，例如 `zamloan-test`、`zamloan-pro`。
+环境名原样使用，叫 `pro` 还是 `release` 都可以，SDK 不做转换。同一个人可以在 test 是管理员、在正式环境只是普通员工。
 
 ```go
 cli, err := client.New(client.Config{
 	Endpoint:     cfg.CasdoorEndpoint,
-	ClientID:     cfg.CasdoorClientID,     // 该环境组织下的应用
+	ClientID:     cfg.CasdoorClientID,     // 登录应用的凭证，见 10.2
 	ClientSecret: cfg.CasdoorClientSecret,
 	Organization: "zamloan",
 	Env:          cfg.Env,                 // test、pro……；为空时就是 zamloan 本身
 })
-// 策略导出、菜单登记都自动使用 zamloan-test 这样的实际组织
+// 策略导出、菜单登记都自动使用 zamloan-test 这样的环境组织
+
+enf, err := enforcer.New(cli, enforcer.Config{Domain: "credit"})
+// 用自己的账号还是共享其他组织的账号，由 Casdoor 的审批结果决定，SDK 不用配置，见 10.2
 
 ok, err := enf.EnforceSubject(enforcer.Subject{
 	Organization: "zamloan",
@@ -643,28 +645,55 @@ ok, err := enf.EnforceSubject(enforcer.Subject{
 }, r.URL.Path, r.Method)
 ```
 
-| 写法 | 实际组织 | 策略中的 ID |
-|---|---|---|
-| `Subject{Organization: "zamloan", Name: "alice"}` | `zamloan` | `zamloan/alice` |
-| `Subject{Organization: "zamloan", Env: "test", Name: "alice"}` | `zamloan-test` | `zamloan-test/alice` |
-| `Subject{Organization: "zamloan", Env: "pro", Name: "credit_auditor", Kind: enforcer.KindRole}` | `zamloan-pro` | `role:zamloan-pro/credit_auditor` |
-
 - **传错环境会报错**：一个 enforcer 只加载一个组织的规则。`Subject` 的实际组织与已加载的不一致时（例如 test 服务里传了 `Env: "pro"`，
   或忘了传 `Env`），返回 `enforcer.ErrOrganizationMismatch`，而不是静默拒绝。`enf.Organization()` 可以查看已加载的组织。
 - `Env` 不能带 `/`、首尾不能有空格，否则返回 `enforcer.ErrInvalidSubject`。
-- 登录校验中间件不用改：用户登录后令牌里的组织就是 `zamloan-test`，自动对得上。
 
-**每个环境在管理端要准备的**（以 test 为例）：
+每个环境组织在管理端要准备：组织 `zamloan-test`；模型（启动时的自动初始化只建在不带环境的组织里，环境组织要在
+「Casbin 权限管理 → 模型」里按同样的内容各建一份，权限引用时写 `zamloan-test/rbac-dom`）；角色、权限。
+应用和用户按 10.2 选一种方式。
 
-1. 组织 `zamloan-test`；
-2. 模型：启动时的自动初始化（`deploy/init_data.json`）只建在不带环境的组织里，环境组织要在「Casbin 权限管理 → 模型」里按同样的内容各建一份。
-   权限引用模型时写 `zamloan-test/rbac-dom`（组织/模型名）；
-3. 应用：每个系统一个，例如 `app-credit-test`，组织选 `zamloan-test`，ClientId/ClientSecret 各环境不同；
-4. 用户、角色、权限：按该环境需要配置。
+#### 10.2 账号：用自己的，也可以共享其他组织的
 
-本机验证（P0，2026-12-21）：新建 `zamloan-test` 组织，bob 在 test 是信审员、在 `zamloan` 没有角色。
-SDK 用 `Env: "test"` 加载后 bob 允许、alice 拒绝；`zamloan` 组织里 alice 允许、bob 拒绝；在 test 的 enforcer 里传 `Env: "pro"` 或不传 `Env`
-都返回 `ErrOrganizationMismatch`。测试数据已删除。
+共享账号相当于一个账号在两个组织里都能用：`zamloan-test` 向 `zamloan` **申请使用它的账号**，`zamloan` 的管理员审批通过后生效。
+组织名字不需要相关，任何组织之间都可以申请；一个组织可以同时使用多个组织的账号。
+
+每个组织在「账号共享」页选一种**账号模式**：
+
+| 模式 | 规则里可以有哪些用户 | 适合 |
+|---|---|---|
+| **混用**（默认） | 本组织的用户 + 已获准组织的用户，例如 `zamloan-test/alice` 和 `zamloan/bob` 同时授权 | 大多数情况，不用额外操作 |
+| **独占** | 有已获准的组织后，只能是这些组织的用户；没有共享时仍用本组织的用户 | 要求同一个名字不能从两处登录，避免分不清是谁 |
+
+- 混用模式没有额外限制，只会拒绝未获准组织的用户。
+- 独占模式的检查（都只在选了独占时生效）：
+  - 角色、权限里还有本组织的用户时，不能切到独占（已有共享时）、不能申请、不能审批通过，提示先移除；
+  - 共享生效后，角色、权限里不能再加本组织的用户，保存失败；
+  - 导出兜底：共享生效后规则里仍有本组织的用户（例如直接改了数据库），导出直接报错，SDK 沿用上一次的规则并通过 `OnError` 报出。
+- 两种模式下，没获准的组织的用户都不能加进角色、权限；撤销共享后，该组织的用户不再导出。
+
+**在管理端操作**（「Casbin 权限管理 → 账号共享」）：
+
+1. 申请方（`zamloan-test` 的管理员）：在「本组织使用其他组织的账号」里选择登录组织 `zamloan`，点「申请使用」；
+2. 审批方（`zamloan` 的管理员或全局管理员）：在「申请使用本组织账号的组织」里看到 `zamloan-test` 的申请，点「通过」或「拒绝」；
+3. 通过后：
+   - `zamloan-test` 的角色页、权限页，用户下拉框列出本组织和 `zamloan` 的用户（独占模式只列 `zamloan` 的）；
+   - `zamloan` 的应用凭证可以调用 `zamloan-test` 的策略导出、菜单查询、菜单登记三个接口（其他接口仍然拒绝），业务系统只配 `zamloan` 的应用；
+4. 撤销（审批方点「撤销共享」，或申请方「撤回申请」）立即生效：导出规则时不再包含 `zamloan` 的用户，他们在 `zamloan-test` 的权限马上失效；
+   角色、权限里残留的这些用户需要手动移除后才能再次保存。之后可以重新申请、重新通过。
+
+**SDK 不用配置**：策略导出时 Casdoor 一并返回账号模式（`loginMode`）、已通过的登录组织（`loginOrganizations`，按申请顺序）和
+用户可以来自的组织（`userOrganizations`，按查找顺序），分别用 `enf.LoginOrganizations()`、`enf.UserOrganizations()` 查看。
+
+- 登录校验中间件直接用令牌里的组织（`zamloan/alice`），与规则里的用户 ID 自动对得上，多个登录组织都支持；校验令牌的 `Audience` 填登录应用的 ClientId。
+- 自己调用 `EnforceSubject` 时，按 `userOrganizations` 依次查找，取第一个在规则中出现的用户：混用模式**本组织优先**，再按申请顺序查登录组织；
+  独占模式有共享时只查登录组织。同名用户在不同组织是不同的人，只取第一个，不会合并权限；需要精确指定时直接用 `enf.Enforce("hr/alice", obj, act)`。
+- 审批或撤销不会触发 Webhook，SDK 在下一次版本核对（默认 60 秒）时更新。
+
+| 写法 | 没有共享 | 混用，共享 `zamloan`、`hr` | 独占，共享 `zamloan`、`hr` |
+|---|---|---|---|
+| `Subject{Organization: "zamloan", Env: "test", Name: "alice"}` | `zamloan-test/alice` | 依次查 `zamloan-test/alice`、`zamloan/alice`、`hr/alice` | 依次查 `zamloan/alice`、`hr/alice` |
+| `Subject{Organization: "zamloan", Env: "test", Name: "credit_auditor", Kind: enforcer.KindRole}` | `role:zamloan-test/credit_auditor` | 同左 | 同左 |
 
 ## 三、管理端配置（Casdoor 界面）
 

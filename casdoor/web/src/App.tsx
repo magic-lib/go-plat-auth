@@ -73,6 +73,7 @@ const KeyEditPage = React.lazy(() => import("@/pages/KeyEditPage"));
 const RoleListPage = React.lazy(() => import("@/pages/RoleListPage"));
 const RoleEditPage = React.lazy(() => import("@/pages/RoleEditPage"));
 const PermissionListPage = React.lazy(() => import("@/pages/PermissionListPage"));
+const LoginTrustPage = React.lazy(() => import("@/pages/LoginTrustPage"));
 const PermissionEditPage = React.lazy(() => import("@/pages/PermissionEditPage"));
 const ModelListPage = React.lazy(() => import("@/pages/ModelListPage"));
 const ModelEditPage = React.lazy(() => import("@/pages/ModelEditPage"));
@@ -343,6 +344,7 @@ export default function App() {
           <Route path="/roles" element={<RoleListPage />} />
           <Route path="/roles/:organizationName/:roleName" element={<RoleEditPage />} />
           <Route path="/permissions" element={<PermissionListPage />} />
+          <Route path="/login-trusts" element={<LoginTrustPage />} />
           <Route path="/permissions/:organizationName/:permissionName" element={<PermissionEditPage />} />
           <Route path="/models" element={<ModelListPage />} />
           <Route path="/models/:organizationName/:modelName" element={<ModelEditPage />} />

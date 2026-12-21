@@ -1,7 +1,7 @@
 import {useParams} from "react-router-dom";
 import {SimpleEditPage, type EditField} from "@/components/crud/SimpleEditPage";
 import {useAccount} from "@/hooks/use-account";
-import {useGroupOptions, useOrganizationOptions, useRoleOptions, useUserOptions} from "@/hooks/use-options";
+import {useGroupOptions, useOrganizationOptions, useRoleOptions, useSharedUserOptions} from "@/hooks/use-options";
 import * as RoleBackend from "@/backend/RoleBackend";
 import * as Setting from "@/lib/setting";
 
@@ -9,7 +9,7 @@ export default function RoleEditPage() {
   const {organizationName = "", roleName = ""} = useParams();
   const {account} = useAccount();
   const organizations = useOrganizationOptions();
-  const users = useUserOptions(organizationName);
+  const users = useSharedUserOptions(organizationName);
   const groups = useGroupOptions(organizationName);
   const roles = useRoleOptions(organizationName, `${organizationName}/${roleName}`);
 

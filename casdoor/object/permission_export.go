@@ -36,8 +36,14 @@ type PermissionPolicies struct {
 	PermissionIds    []string   `json:"permissionIds"`
 	Policies         [][]string `json:"policies"`
 	GroupingPolicies [][]string `json:"groupingPolicies"`
-	Version          string     `json:"version"`
-	NotModified      bool       `json:"notModified"`
+	// LoginOrganizations 是本组织已获准使用其账号的组织（账号共享），按申请顺序
+	LoginOrganizations []string `json:"loginOrganizations"`
+	// LoginMode 是本组织的账号模式：Mixed（默认，本组织账号和共享账号都可用）或 Exclusive（有共享时只用共享账号）
+	LoginMode string `json:"loginMode"`
+	// UserOrganizations 是规则里用户可以来自的组织，按判定时的查找顺序：Mixed 时本组织在前，再按申请顺序排登录组织
+	UserOrganizations []string `json:"userOrganizations"`
+	Version           string   `json:"version"`
+	NotModified       bool     `json:"notModified"`
 }
 
 // GetPermissionPolicies 导出 owner 下已启用权限的 p、g 规则。
@@ -55,13 +61,26 @@ func GetPermissionPolicies(owner string, domain string, modelId string) (*Permis
 
 	targets := filterExportPermissions(permissions, domain, modelId)
 
+	loginOrganizations, err := GetApprovedLoginOrganizations(owner)
+	if err != nil {
+		return nil, err
+	}
+	loginMode, err := GetLoginMode(owner)
+	if err != nil {
+		return nil, err
+	}
+	userOrgs := userOrganizations(owner, loginMode, loginOrganizations)
+
 	res := &PermissionPolicies{
-		Owner:            owner,
-		Domain:           domain,
-		Model:            modelId,
-		PermissionIds:    []string{},
-		Policies:         [][]string{},
-		GroupingPolicies: [][]string{},
+		Owner:              owner,
+		Domain:             domain,
+		Model:              modelId,
+		PermissionIds:      []string{},
+		Policies:           [][]string{},
+		GroupingPolicies:   [][]string{},
+		LoginOrganizations: loginOrganizations,
+		LoginMode:          loginMode,
+		UserOrganizations:  userOrgs,
 	}
 
 	if len(targets) == 0 {
@@ -108,6 +127,16 @@ func GetPermissionPolicies(owner string, domain string, modelId string) (*Permis
 	}
 	prefixExportRoles(res.Policies, res.GroupingPolicies, roleIds)
 
+	// 用户只能来自 userOrgs：撤销共享后登录组织的用户不再导出；独占模式下仍给本组织用户授权时报错
+	res.Policies, err = filterExportUsers(owner, userOrgs, res.Policies)
+	if err != nil {
+		return nil, err
+	}
+	res.GroupingPolicies, err = filterExportUsers(owner, userOrgs, res.GroupingPolicies)
+	if err != nil {
+		return nil, err
+	}
+
 	sortRules(res.Policies)
 	sortRules(res.GroupingPolicies)
 	res.Version = getPermissionPoliciesVersion(res)
@@ -151,7 +180,7 @@ func sortRules(rules [][]string) {
 
 // getPermissionPoliciesVersion 对模型和排序后的规则取摘要，内容不变则版本不变，调用方据此判断是否需要重新加载。
 func getPermissionPoliciesVersion(p *PermissionPolicies) string {
-	payload, _ := json.Marshal([]interface{}{p.Owner, p.Domain, p.Model, p.ModelText, p.Policies, p.GroupingPolicies})
+	payload, _ := json.Marshal([]interface{}{p.Owner, p.Domain, p.Model, p.ModelText, p.Policies, p.GroupingPolicies, p.LoginOrganizations, p.LoginMode, p.UserOrganizations})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }

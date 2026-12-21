@@ -45,8 +45,14 @@ type PermissionPolicies struct {
 	PermissionIds    []string   `json:"permissionIds"`
 	Policies         [][]string `json:"policies"`
 	GroupingPolicies [][]string `json:"groupingPolicies"`
-	Version          string     `json:"version"`
-	NotModified      bool       `json:"notModified"`
+	// LoginOrganizations 是已获准使用其账号的组织（账号共享），按申请顺序
+	LoginOrganizations []string `json:"loginOrganizations"`
+	// LoginMode 是账号模式：Mixed（默认，本组织账号和共享账号都可用）或 Exclusive（有共享时只用共享账号）
+	LoginMode string `json:"loginMode"`
+	// UserOrganizations 是规则里用户可以来自的组织，按查找顺序（Mixed 时本组织在前）
+	UserOrganizations []string `json:"userOrganizations"`
+	Version           string   `json:"version"`
+	NotModified       bool     `json:"notModified"`
 }
 
 // Client 是 Casdoor 接口客户端，可并发使用。

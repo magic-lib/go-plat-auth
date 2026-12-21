@@ -4,6 +4,7 @@ import * as AdapterBackend from "@/backend/AdapterBackend";
 import * as ApplicationBackend from "@/backend/ApplicationBackend";
 import * as CertBackend from "@/backend/CertBackend";
 import * as GroupBackend from "@/backend/GroupBackend";
+import * as LoginTrustBackend from "@/backend/LoginTrustBackend";
 import * as ModelBackend from "@/backend/ModelBackend";
 import * as OrganizationBackend from "@/backend/OrganizationBackend";
 import * as PlanBackend from "@/backend/PlanBackend";
@@ -98,6 +99,37 @@ export function useUserOptions(organizationName: string): RemoteSearchOptions<Se
   return React.useMemo(
     () => withRemoteSearch(toIdOptions(items), (query) => searchUsers(organizationName, query).then(toIdOptions)),
     [items, organizationName],
+  );
+}
+
+/**
+ * The user options of the roles and permissions of an organization: the users of the organizations whose accounts it
+ * was approved to use (account sharing) or, when there is none, its own users. An organization never uses both.
+ */
+export function useSharedUserOptions(organizationName: string): RemoteSearchOptions<SearchableOption> {
+  const userOrganizations = useList<string>(
+    () => (organizationName ? LoginTrustBackend.getLoginMode(organizationName).then((res: any) => ({...res, data: res?.data?.userOrganizations ?? []})) : null),
+    [organizationName],
+  );
+  const organizations = React.useMemo(
+    () => (userOrganizations.length > 0 ? userOrganizations : [organizationName].filter(Boolean)),
+    [organizationName, userOrganizations],
+  );
+  const organizationsKey = organizations.join(",");
+  const users = useList(
+    () => (organizations.length > 0 ? Promise.all(organizations.map((name) => UserBackend.getUsers(name, 1, PAGE_SIZE))).then((results) => ({
+      status: "ok",
+      data: results.flatMap((res: any) => (res?.status === "ok" ? res.data ?? [] : [])),
+    })) : null),
+    [organizationsKey],
+  );
+  return React.useMemo(
+    () =>
+      withRemoteSearch(toIdOptions(users), (query) =>
+        Promise.all(organizations.map((name) => searchUsers(name, query))).then((results) => toIdOptions(results.flat())),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [users, organizationsKey],
   );
 }
 

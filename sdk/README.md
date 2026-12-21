@@ -111,6 +111,7 @@ Casdoor 中的 Webhook 配置：
 按多个角色判定用 `enf.EnforceAny`。
 多环境时 `client.Config` 和 `Subject` 都填 `Env`（如 `test`、`pro`，原样使用），实际组织为 `组织-环境`；
 `Subject` 的实际组织与已加载策略不一致时返回 `enforcer.ErrOrganizationMismatch`。
+组织使用其他组织的账号（账号共享，管理端申请并审批通过）时，导出策略会带上用户可以来自的组织（`userOrganizations`），`EnforceSubject` 按顺序查找用户，不用配置：混用模式（默认）本组织优先，独占模式只查登录组织；没有共享时用本组织的用户。
 权限里的资源可以用 keyMatch2 通配，例如 `/api/credit/*`、`/api/order/:id`。
 
 ## 菜单过滤
