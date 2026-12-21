@@ -191,6 +191,56 @@ go get github.com/magic-lib/go-plat-auth/sdk@latest
 | 证书 PEM | 管理端「身份认证 → 证书」中本系统应用使用的证书（应用未单独指定时为 `cert-built-in`），复制「证书」内容（不是私钥） |
 | Issuer | Casdoor 的 `origin`，也可以访问 `<Casdoor 地址>/.well-known/openid-configuration` 查看 `issuer` |
 
+#### 登录方式：用自己的账号，或共享其他组织的账号
+
+一个组织（下面以 `zamloan-test` 为例）要让业务系统能登录，先选一种方式：
+
+| 方式 | 账号和登录应用在哪 | 适合 |
+|---|---|---|
+| **A. 用自己的登录** | 建在 `zamloan-test` 里 | 这个组织有自己的一批用户 |
+| **B. 共享其他组织的登录** | 用 `zamloan` 的账号和应用 | 同一批人在多个组织或环境里都要用，不想重复建账号 |
+
+**A. 用自己的登录**
+
+管理端（用 `built-in/admin` 登录 Casdoor）：
+
+1. 组织：「用户管理 → 组织」添加 `zamloan-test`。想重启后保留并自带通用模型和导航菜单，就在 `deploy/init_data.json` 里照 `zamloan` 加一段（见「三、1」）。
+2. 应用：每个业务系统一个，「身份认证 → 应用 → 添加」，组织选 `zamloan-test`；回调地址、授权类型、令牌格式按「三、3」填，保存后记下 ClientId、ClientSecret。组织下要先有应用才能添加用户。
+3. 证书：「身份认证 → 证书」里应用使用的证书（未单独指定时为 `cert-built-in`），复制「证书」内容，不是私钥。
+4. 用户：「用户管理 → 用户 → 添加」，组织选 `zamloan-test`，设置用户名和初始密码，或配置钉钉、飞书等第三方登录。
+5. 角色和权限：按「三、4」「三、5」配置。
+
+业务系统：
+
+| 配置 | 填什么 |
+|---|---|
+| 组织 | `zamloan-test`（或组织填 `zamloan`、环境填 `test`，两种写法等价，见「10.1」） |
+| ClientId / ClientSecret | 第 2 步 `zamloan-test` 的应用 |
+| 证书 PEM、Issuer | 第 3 步的证书；Issuer 同上表 |
+| `casdoorauth.Config.Audience` | 第 2 步应用的 ClientId |
+
+**B. 共享其他组织的登录**
+
+`zamloan-test` 不建应用和用户，直接用 `zamloan` 的：
+
+1. 申请：`zamloan-test` 的管理员在「Casbin 权限管理 → 账号共享」选登录组织 `zamloan`，点「申请使用」。
+2. 审批：`zamloan` 的管理员（或全局管理员）在同一页「申请使用本组织账号的组织」里点「通过」。
+3. 账号模式：一般保持默认「混用」（本组织和 `zamloan` 的用户都可授权）；要求同一个名字不能从两处登录时选「独占」。
+4. 角色和权限：在 `zamloan-test` 里配置，用户下拉会列出 `zamloan` 的用户。
+
+业务系统：
+
+| 配置 | 填什么 |
+|---|---|
+| 组织 | 仍填 `zamloan-test`（从这里拉权限） |
+| ClientId / ClientSecret | `zamloan` 的应用（审批通过后，它的凭证可以拉 `zamloan-test` 的策略、登记菜单） |
+| 证书 PEM、Issuer | `zamloan` 应用使用的证书；Issuer 同上表 |
+| `casdoorauth.Config.Audience` | `zamloan` 应用的 ClientId |
+
+SDK 不用配置登录组织，Casdoor 导出策略时会一并下发，详见「10.2」。前端跳转的是 `zamloan` 应用的登录页，用户用 `zamloan` 的账号登录。
+
+两种方式下，代码写法相同（见下面第 3 节），前端都走第 5 节的授权码流程。业务系统已有自己的登录、只接入鉴权时，见第 7 节。
+
 ### 3. 登录校验 + 接口鉴权
 
 ```go
