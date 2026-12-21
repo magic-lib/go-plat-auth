@@ -2114,7 +2114,8 @@
     "Submitter - Tooltip": "The person applying for this permission",
     "The permission applies only to the calls whose arguments pass every condition. The argument is a dotted path in the tool arguments, and the value a comma-separated list that may use ${user.name}, ${user.owner}, ${user.groups}, ${user.groupNames}, ${user.affiliation} or ${user.properties.<key>} of the calling user": "The permission applies only to the calls whose arguments pass every condition. The argument is a dotted path in the tool arguments, and the value a comma-separated list that may use ${user.name}, ${user.owner}, ${user.groups}, ${user.groupNames}, ${user.affiliation} or ${user.properties.<key>} of the calling user",
     "TreeNode": "TreeNode",
-    "Write": "Write"
+    "Write": "Write",
+    "Endpoint": "API (business)"
   },
   "plan": {
     "Auto renew by default": "Auto renew by default",
@@ -3282,5 +3283,22 @@
     "Parent": "Parent",
     "Order": "Order",
     "Save changes": "Save changes"
+  },
+  "apiItem": {
+    "API resources": "API resources",
+    "All modules": "All modules",
+    "Search path or name": "Search path or name",
+    "Add API": "Add API",
+    "Edit API": "Edit API",
+    "The APIs here are offered when a permission's resource type is API. A business system registers the APIs of one module at a time, replacing only what it registered for that module before, and skips an API that was added by hand. Of a registered API only the name can change here, and the next registration sets it back": "The APIs here are offered when a permission's resource type is API. A business system registers the APIs of one module at a time, replacing only what it registered for that module before, and skips an API that was added by hand. Of a registered API only the name can change here, and the next registration sets it back",
+    "No APIs yet. Add one, or let a business system register its APIs": "No APIs yet. Add one, or let a business system register its APIs",
+    "No API matches the filter": "No API matches the filter",
+    "Method": "Method",
+    "Path": "Path",
+    "Module": "Module",
+    "Delete the API {api}?": "Delete the API {api}?",
+    "Permissions that use this API keep it, but it is no longer offered on the permission page": "Permissions that use this API keep it, but it is no longer offered on the permission page",
+    "Registered by a business system, only the name can change, and the next registration sets it back": "Registered by a business system, only the name can change, and the next registration sets it back",
+    "e.g. credit review": "e.g. credit review"
   }
 }

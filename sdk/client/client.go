@@ -137,6 +137,41 @@ func (c *Client) RegisterMenuItems(ctx context.Context, domain string, items []M
 	return count, nil
 }
 
+// ApiItem 是登记到 Casdoor 的一个接口（方法 + 路径），用于权限页「接口」资源类型的下拉选择：
+// 路径是权限的资源，方法是动作。路径用路由模板（如 /api/credit/:id），与中间件的 keyMatch2 判定一致。
+type ApiItem struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Name   string `json:"name,omitempty"`
+}
+
+// RegisterApiItems 用 items 替换本组织 domain 域里 module 模块由业务系统登记的接口（新增的加上，没传的删除），
+// 返回实际登记的数量。其他模块不受影响；手工添加的同一接口保留，items 里的跳过不计数。
+// items 为空会清空该模块里业务系统登记的接口。module 必填。
+func (c *Client) RegisterApiItems(ctx context.Context, domain string, module string, items []ApiItem) (int, error) {
+	if domain == "" {
+		return 0, errors.New("client: domain is required")
+	}
+	if strings.TrimSpace(module) == "" {
+		return 0, errors.New("client: module is required")
+	}
+	if items == nil {
+		items = []ApiItem{}
+	}
+	body := struct {
+		Owner  string    `json:"owner"`
+		Domain string    `json:"domain"`
+		Module string    `json:"module"`
+		Items  []ApiItem `json:"items"`
+	}{Owner: c.Owner(), Domain: domain, Module: module, Items: items}
+
+	var count int
+	if err := c.do(ctx, http.MethodPost, "/api/register-api-items", nil, body, &count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
 	return c.do(ctx, http.MethodGet, path, query, nil, out)
 }

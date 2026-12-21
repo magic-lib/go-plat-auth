@@ -416,6 +416,11 @@ func (a *Ormer) createTable() {
 		panic(err)
 	}
 
+	err = a.sync(new(ApiItem))
+	if err != nil {
+		panic(err)
+	}
+
 	err = a.sync(new(LoginTrust))
 	if err != nil {
 		panic(err)

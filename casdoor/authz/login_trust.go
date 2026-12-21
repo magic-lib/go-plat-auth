@@ -17,12 +17,14 @@ package authz
 import "github.com/casdoor/casdoor/object"
 
 // loginTrustApis are the APIs a service calls with its application credential to enforce locally: export the rules
-// and register the menu codes. When an organization (e.g. zamloan-test) was approved to use the accounts of another
+// and register the menu codes and APIs. When an organization (e.g. zamloan-test) was approved to use the accounts of another
 // organization (e.g. zamloan), the services log in with the application of zamloan and call these APIs on zamloan-test.
 var loginTrustApis = map[string]bool{
 	"/api/get-permission-policies": true,
 	"/api/get-menu-items":          true,
 	"/api/register-menu-items":     true,
+	"/api/get-api-items":           true,
+	"/api/register-api-items":      true,
 }
 
 // isLoginTrustApi tells whether an application of another organization may call urlPath, provided the object

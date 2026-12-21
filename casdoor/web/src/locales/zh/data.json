@@ -2022,7 +2022,8 @@
     "Submitter - Tooltip": "申请该授权的人",
     "The permission applies only to the calls whose arguments pass every condition. The argument is a dotted path in the tool arguments, and the value a comma-separated list that may use ${user.name}, ${user.owner}, ${user.groups}, ${user.groupNames}, ${user.affiliation} or ${user.properties.<key>} of the calling user": "只有调用参数满足所有条件时，这条权限才生效。参数是工具参数里的点号路径，值是逗号分隔的列表，可以引用调用者的 ${user.name}、${user.owner}、${user.groups}、${user.groupNames}、${user.affiliation}、${user.properties.<key>}",
     "TreeNode": "树节点",
-    "Write": "写权限"
+    "Write": "写权限",
+    "Endpoint": "接口"
   },
   "plan": {
     "Auto renew by default": "默认开启自动续费",
@@ -3060,5 +3061,22 @@
     "Parent": "上级",
     "Order": "排序",
     "Save changes": "保存修改"
+  },
+  "apiItem": {
+    "API resources": "接口资源",
+    "All modules": "全部模块",
+    "Search path or name": "搜索路径或名称",
+    "Add API": "添加接口",
+    "Edit API": "编辑接口",
+    "The APIs here are offered when a permission's resource type is API. A business system registers the APIs of one module at a time, replacing only what it registered for that module before, and skips an API that was added by hand. Of a registered API only the name can change here, and the next registration sets it back": "权限的资源类型选「接口」时，从这里的接口中选择：资源是路径，动作是方法。业务系统按模块登记，每次只替换该模块上次登记的，遇到手工添加的同一接口会跳过；系统登记的接口这里只能改名称，下次登记会改回代码里的名称。",
+    "No APIs yet. Add one, or let a business system register its APIs": "还没有接口。可以手工添加，或由业务系统登记。",
+    "No API matches the filter": "没有符合筛选条件的接口。",
+    "Method": "方法",
+    "Path": "路径",
+    "Module": "模块",
+    "Delete the API {api}?": "删除接口 {api}？",
+    "Permissions that use this API keep it, but it is no longer offered on the permission page": "已使用该接口的权限不受影响，只是权限页不再提供它。",
+    "Registered by a business system, only the name can change, and the next registration sets it back": "由业务系统登记：只能改名称，下次登记会改回代码里的名称。",
+    "e.g. credit review": "例如：信审"
   }
 }
