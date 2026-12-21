@@ -24,3 +24,29 @@ export function getMenuItems(owner: string, domain = "") {
     },
   }).then(res => res.json());
 }
+
+function post(path: string, body: object) {
+  return fetch(`${Setting.ServerUrl}${path}`, {
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify(body),
+    headers: {
+      "Accept-Language": Setting.getAcceptLanguage(),
+    },
+  }).then(res => res.json());
+}
+
+/** add a menu code by hand; a business system registering the same code later keeps this one */
+export function addMenuItem(item: object) {
+  return post("/api/add-menu-item", item);
+}
+
+/** update the name, parent and order of a code added by hand, or only the name of a registered one */
+export function updateMenuItem(item: object) {
+  return post("/api/update-menu-item", item);
+}
+
+/** delete a code added by hand that has no children */
+export function deleteMenuItem(item: object) {
+  return post("/api/delete-menu-item", item);
+}

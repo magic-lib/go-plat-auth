@@ -18,6 +18,17 @@
 | 2026-12-21 | `casdoor/object/subject_name.go`（新增）、`subject_name_test.go`（新增）、`permission_export.go` | 策略导出时角色 ID 加 `role:` 前缀（p 规则第一列、g 规则前两列）；存在同名用户和角色时导出报错 | 用户和角色 ID 格式相同，同名用户会被当成角色本身而越权 |
 | 2026-12-21 | `casdoor/object/user.go`、`casdoor/object/role.go` | `AddUser`、`UpdateUser`（改名）检查同组织无同名角色；`AddRole`、`UpdateRole`（改名）检查同组织无同名用户 | 同上，从源头避免重名；合并上游时保留这几处检查 |
 | 2026-12-21 | `casdoor/web/src/backend/MenuItemBackend.ts`（新增）、`lib/enum-labels.tsx`、`locales/zh`、`locales/en/data.json` | 查询登记清单的前端接口；资源类型新增 `Menu`；新增文案「菜单」「已失效」「查看」 | 同上 |
+| 2026-12-21 | `casdoor/object/menu_item.go`、`menu_item_test.go` | `menu_item` 新增 `source` 列（`Manual`/`Sdk`）；登记只替换 `Sdk` 的（旧数据 `source` 为空视为 `Sdk`），跳过与手工同名的编码；新增 `AddMenuItem`、`UpdateMenuItem`、`DeleteMenuItem` 及上级校验（同域、不成环） | 菜单资源可以在后台手工添加，也可以由业务系统登记，互不覆盖 |
+| 2026-12-21 | `casdoor/controllers/menu_item.go`、`routers/router.go` | 新增 `POST /api/add-menu-item`、`update-menu-item`、`delete-menu-item` | 同上；合并上游时保留这三行路由 |
+| 2026-12-21 | `casdoor/web/src/pages/MenuItemPage.tsx`（新增）、`backend/MenuItemBackend.ts`、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales` | 新页面「Casbin 权限管理 → 菜单资源」：按组织、域查看树形菜单和来源，手工添加、编辑、删除；`deploy/init_data.json` 导航加入 `/menu-items` | 同上 |
+| 2026-12-21 | `casdoor/object/login_trust.go`、`login_trust_test.go`（新增）、`object/ormer.go` | 新表 `login_trust`（主键 申请组织、登录组织），申请、审批（通过/拒绝/撤销）、撤回；`a.sync(new(LoginTrust))` 建表 | 账号共享：一个组织申请使用另一个组织的账号，登录组织审批 |
+| 2026-12-21 | `casdoor/controllers/login_trust.go`（新增）、`routers/router.go` | 接口 `get-login-trusts`、`get-login-trust-requests`、`apply-login-trust`、`review-login-trust`、`delete-login-trust`，新增 5 行路由 | 同上；请求体 `owner` 是操作方组织，沿用 Casdoor 的组织管理员鉴权；合并上游时保留这几行 |
+| 2026-12-21 | `casdoor/object/role.go`、`object/permission.go`（`checkPermissionValid`） | 角色、权限保存时检查用户来源：没有共享时只能是本组织的用户，共享生效后只能是登录组织的用户；角色、权限里有本组织用户时不能申请、不能通过 | 自己的账号和共享账号二选一，混用分不清登录来源 |
+| 2026-12-21 | `casdoor/object/permission_export.go`、`controllers/permission_export.go` | 导出新增 `loginOrganizations`（已通过的登录组织，按申请顺序，计入版本号）；去掉不属于允许来源的用户规则，共享生效后仍有本组织用户时报错 | 撤销共享后权限立即失效；SDK 不用配置登录组织 |
+| 2026-12-21 | `casdoor/authz/login_trust.go`、`login_trust_test.go`（新增）、`casdoor/authz/authz.go` | 应用凭证可以对「已获准使用本组织账号」的组织调用策略导出、菜单查询、菜单登记三个接口（`IsAllowed` 应用分支新增一处判断） | 共享账号时业务系统只配登录组织的应用；合并上游时保留这一处判断 |
+| 2026-12-21 | `casdoor/web/src/pages/LoginTrustPage.tsx`、`backend/LoginTrustBackend.ts`（新增）、`App.tsx`、`lib/nav.ts`、`components/common/NavItemTree.tsx`、`locales/zh`、`locales/en/data.json`、`hooks/use-options.ts`、`pages/RoleEditPage.tsx`、`pages/PermissionEditPage.tsx` | 「Casbin 权限管理 → 账号共享」页面（申请、审批、撤销、撤回）；角色、权限页的用户下拉加上已通过的登录组织的用户（`useSharedUserOptions`） | 同上 |
+| 2026-12-21 | `casdoor/object/login_mode.go`（新增）、`login_trust.go`、`permission_export.go`、`controllers/login_trust.go`、`routers/router.go`、`object/ormer.go` | 新表 `login_mode`（组织的账号模式：`Mixed` 默认 / `Exclusive`），接口 `GET /api/get-login-mode`、`POST /api/set-login-mode`；二选一的检查只在独占模式生效；导出新增 `loginMode`、`userOrganizations`（计入版本号） | 默认允许本组织账号和共享账号混用，需要时再切独占；合并上游时保留两行路由和建表 |
+| 2026-12-21 | `casdoor/web/src/pages/LoginTrustPage.tsx`、`backend/LoginTrustBackend.ts`、`hooks/use-options.ts`、`locales` | 「账号共享」页新增「账号模式」单选；角色、权限页用户下拉按 `userOrganizations` 列出 | 同上 |
 
 ## 授权协议注意事项（导入时核对）
 
@@ -38,7 +49,7 @@
 | `model` | 否 | 只导出使用该模型的权限，例如 `zamloan/rbac-dom`；不传时要求这些权限用同一个模型，否则报错 |
 | `version` | 否 | 调用方已有的版本号；与当前一致时返回 `notModified=true`，不带规则 |
 
-返回 `data` 字段：`owner`、`domain`、`model`、`modelText`、`permissionIds`、`policies`（p 规则）、`groupingPolicies`（g 规则）、`version`、`notModified`。
+返回 `data` 字段：`owner`、`domain`、`model`、`modelText`、`permissionIds`、`policies`（p 规则）、`groupingPolicies`（g 规则）、`loginOrganizations`（已获准使用其账号的组织，按申请顺序）、`version`、`notModified`。
 
 - `modelText` 是 Casdoor 实际使用的模型：`policy_definition` 已补齐到 6 列，末列为 `permissionId`，与 `policies` 的列数一致，可直接用 `model.NewModelFromString` 加载。
 - `version` 是模型和排序后规则的 sha256，内容不变则不变，SDK 用它跳过无变化的拉取。
@@ -57,7 +68,8 @@
 
 ## 新增接口：菜单编码登记
 
-**POST /api/register-menu-items**：用请求体整体替换一个域登记的菜单编码（事务内先删后插）。
+**POST /api/register-menu-items**：用请求体替换一个域里业务系统登记的菜单编码（事务内先删后插，来源记为 `Sdk`）；
+手工添加（来源 `Manual`）的编码保留，请求里同名的跳过。
 
 ```json
 {"owner": "zamloan", "domain": "credit-menu", "items": [
@@ -66,12 +78,49 @@
 ]}
 ```
 
-- 校验：组织存在；域、编码不能为空；编码不能重复，不能是 `*`；父编码必须在同一次登记里。返回登记的数量。`items` 为空会清空该域。
-- 鉴权沿用 Casdoor 的规则（按请求体的 `owner` 判断）：该组织下应用的 clientId/clientSecret 或管理员可以登记；其他组织的应用凭证返回 Unauthorized operation。
+- 校验：组织存在；域、编码不能为空；编码不能重复，不能是 `*`；父编码必须在同一次登记里。返回实际登记的数量（不含跳过的）。`items` 为空会清空该域里业务系统登记的部分。
+- 鉴权沿用 Casdoor 的规则（按请求体的 `owner` 判断）：该组织下应用的 clientId/clientSecret 或管理员可以登记；已获准使用本组织账号的组织（账号共享），本组织的应用也可以给它登记；其他组织的应用凭证返回 Unauthorized operation。
 
-**GET /api/get-menu-items?owner=&domain=**：按登记顺序返回菜单编码，不传 `domain` 返回该组织所有域。
+**GET /api/get-menu-items?owner=&domain=**：按登记顺序返回菜单编码（含 `source`），不传 `domain` 返回该组织所有域。
+
+**手工维护**（请求体都是一个菜单项 `{"owner","domain","code","name","parentCode","sort"}`，鉴权同上）：
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/add-menu-item` | 手工添加；编码不能已存在、不能是 `*`；名称必填；上级必须在同一个域且不能成环 |
+| `POST /api/update-menu-item` | 手工的可改名称、上级、排序；系统登记的只能改名称（下次登记会改回） |
+| `POST /api/delete-menu-item` | 只能删手工的，且没有子项；系统登记的由业务系统不再登记时自动删除 |
 
 登记只影响权限页的下拉，不参与判定：已配置的权限即使编码不再登记，也照常导出和生效，界面上标「已失效」便于清理。
 
 本地验证（P0 环境，2026-12-21）：启动后自动建表；`app-credit` 凭证登记 `zamloan` 成功、登记 `built-in` 被拒绝；
 「菜单」类型的权限下拉显示层级路径、名称可搜索、不能手输、未登记编码标「已失效」；SDK 按该权限过滤菜单结果正确。
+
+## 账号共享（login_trust）
+
+一个组织（例如 `zamloan-test`）申请使用另一个组织（例如 `zamloan`）的账号，由登录组织的管理员审批；
+一个组织可以同时使用多个组织的账号。账号模式默认混用（本组织账号和共享账号都可授权），可切为独占（有共享时只用共享账号）。用法见 README「10.2」。
+
+| 接口 | 请求 | 由谁调用 |
+|---|---|---|
+| `GET /api/get-login-trusts?owner=` | 本组织的申请 | 申请组织 |
+| `GET /api/get-login-trust-requests?owner=` | 申请使用本组织账号的记录 | 登录组织 |
+| `POST /api/apply-login-trust` | `{"owner": 申请组织, "name": 登录组织}` | 申请组织；已拒绝、已撤销的可以重新申请 |
+| `POST /api/review-login-trust` | `{"owner": 登录组织, "name": 申请组织, "state": "Approved"/"Rejected"/"Revoked"}` | 登录组织 |
+| `POST /api/delete-login-trust` | `{"owner": 申请组织, "name": 登录组织}` | 申请组织（撤回） |
+| `GET /api/get-login-mode?owner=` | 账号模式和 `userOrganizations` | 本组织 |
+| `POST /api/set-login-mode` | `{"owner": 本组织, "mode": "Mixed"/"Exclusive"}` | 本组织；已有共享时切独占需先移除本组织用户 |
+
+本地验证（P0 环境，2026-12-21）：
+- 流程脚本 30 项全部通过：未申请时导出不含 `zamloan` 用户、`zamloan` 应用拉策略被拒、保存含 `zamloan` 用户的角色被拒；
+  角色里有本组织用户时申请被拒；`zamloan-test` 凭证不能审批自己的申请；通过后导出包含 `zamloan` 用户和 `loginOrganizations`、
+  `zamloan` 应用可拉策略、不能再给本组织用户授权、`zamloan` 应用读 `zamloan-test` 的用户仍被拒；撤销、撤回后立即恢复。
+- SDK 用 `zamloan` 的应用凭证实测：不配置登录组织即可加载 `zamloan-test` 的策略，`EnforceSubject` 判定 bob、carol 允许、alice 拒绝，
+  `zamloan` 用户的真实令牌经中间件 GET 200、POST 403，往 `zamloan-test` 登记菜单成功。
+- 界面：「账号共享」页申请、通过、撤回（带确认框）正常；共享生效后 `zamloan-test` 的角色页用户下拉只列出 `zamloan` 的用户。测试数据已删除。
+
+账号模式验证（P0 环境，2026-12-21）：流程脚本只有一项未通过，这一项是脚本写法问题（检查的角色没绑定权限，本来就不导出），
+改用已绑定权限的角色补测通过。覆盖：默认混用；未共享时可切独占；独占下角色有本组织用户时申请被拒；混用下有本组织用户也能申请、通过，
+导出同时包含本组织和 `zamloan` 的用户，`userOrganizations` 为 `[zamloan-test, zamloan]`；有本组织用户时切独占被拒，移除后可切；
+独占下不能给本组织用户授权，导出 `userOrganizations` 为 `[zamloan]`；未知模式被拒。SDK 实测 `UserOrganizations()` 为本组织在前，
+混用下 bob、carol 允许、alice 拒绝，中间件 GET 200、POST 403。界面「账号模式」单选显示正常。测试数据已删除。

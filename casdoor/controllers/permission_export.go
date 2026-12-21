@@ -44,6 +44,8 @@ func (c *ApiController) GetPermissionPolicies() {
 		policies.NotModified = true
 		policies.Policies = nil
 		policies.GroupingPolicies = nil
+		policies.LoginOrganizations = nil
+		policies.UserOrganizations = nil
 	}
 
 	c.ResponseOk(policies)

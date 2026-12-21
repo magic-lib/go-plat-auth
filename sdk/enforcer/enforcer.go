@@ -41,7 +41,10 @@ type Enforcer struct {
 	mu       sync.RWMutex
 	casbin   *casbin.SyncedEnforcer
 	version  string
-	owner    string // 已加载策略所属的组织，例如 zamloan-test
+	owner    string          // 已加载策略所属的组织，例如 zamloan-test
+	logins   []string        // 已获准使用其账号的组织（账号共享），按申请顺序
+	userOrgs []string        // 用户可以来自的组织，按查找顺序；为空表示只有本组织
+	subjects map[string]bool // 规则中出现过的主体（p、g 规则第一列），用于在多个组织里查找用户
 	loadedAt time.Time
 
 	loadMu sync.Mutex
@@ -96,6 +99,9 @@ func (e *Enforcer) Load(ctx context.Context) error {
 	e.casbin = ce
 	e.version = p.Version
 	e.owner = p.Owner
+	e.logins = append([]string(nil), p.LoginOrganizations...)
+	e.userOrgs = append([]string(nil), p.UserOrganizations...)
+	e.subjects = ruleSubjects(p)
 	e.loadedAt = time.Now()
 	e.mu.Unlock()
 	return nil
@@ -181,6 +187,32 @@ func (e *Enforcer) Organization() string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.owner
+}
+
+// LoginOrganizations 返回已获准使用其账号的组织（账号共享），按申请顺序；未加载或没有时为空。
+func (e *Enforcer) LoginOrganizations() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]string(nil), e.logins...)
+}
+
+// UserOrganizations 返回规则里用户可以来自的组织，按查找顺序；未加载或 Casdoor 未导出时为空。
+func (e *Enforcer) UserOrganizations() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]string(nil), e.userOrgs...)
+}
+
+func ruleSubjects(p *client.PermissionPolicies) map[string]bool {
+	res := make(map[string]bool, len(p.Policies)+len(p.GroupingPolicies))
+	for _, rules := range [][][]string{p.Policies, p.GroupingPolicies} {
+		for _, rule := range rules {
+			if len(rule) > 0 {
+				res[rule[0]] = true
+			}
+		}
+	}
+	return res
 }
 
 // LoadedAt 返回最近一次成功拉取（含版本未变化）的时间。

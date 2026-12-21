@@ -115,6 +115,12 @@ func GetPermission(id string) (*Permission, error) {
 
 // checkPermissionValid verifies if the permission is valid
 func checkPermissionValid(permission *Permission) error {
+	// go-plat-auth：授权的用户只能是本组织或已获准共享账号的登录组织的用户
+	err := checkSubjectUsers(permission.Owner, permission.Users)
+	if err != nil {
+		return err
+	}
+
 	enforcer, err := getPermissionEnforcer(permission)
 	if err != nil {
 		return err

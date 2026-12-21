@@ -416,6 +416,16 @@ func (a *Ormer) createTable() {
 		panic(err)
 	}
 
+	err = a.sync(new(LoginTrust))
+	if err != nil {
+		panic(err)
+	}
+
+	err = a.sync(new(LoginMode))
+	if err != nil {
+		panic(err)
+	}
+
 	err = a.sync(new(Adapter))
 	if err != nil {
 		panic(err)

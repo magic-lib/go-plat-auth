@@ -18,10 +18,18 @@ import (
 	"fmt"
 
 	"github.com/casdoor/casdoor/util"
+	"github.com/xorm-io/core"
 )
 
-// MenuItem is a menu (or button) code that a business system registers for one domain, so that
-// the permission page can offer the codes as a drop-down instead of free text.
+// The sources of a menu item: added by hand on the menu resource page, or registered by a business system through
+// /api/register-menu-items. A registration replaces only the registered items and skips the codes added by hand.
+const (
+	MenuItemSourceManual = "Manual"
+	MenuItemSourceSdk    = "Sdk"
+)
+
+// MenuItem is a menu (or button) code that a business system registers for one domain, or an admin adds by hand,
+// so that the permission page can offer the codes as a drop-down instead of free text.
 type MenuItem struct {
 	Owner       string `xorm:"varchar(100) notnull pk" json:"owner"`
 	Domain      string `xorm:"varchar(100) notnull pk" json:"domain"`
@@ -29,6 +37,7 @@ type MenuItem struct {
 	Name        string `xorm:"varchar(255)" json:"name"`
 	ParentCode  string `xorm:"varchar(255)" json:"parentCode"`
 	Sort        int    `json:"sort"`
+	Source      string `xorm:"varchar(20)" json:"source"`
 	CreatedTime string `xorm:"varchar(100)" json:"createdTime"`
 }
 
@@ -89,13 +98,15 @@ func checkMenuItemRegistration(reg *MenuItemRegistration) error {
 		item.Owner = reg.Owner
 		item.Domain = reg.Domain
 		item.Sort = i
+		item.Source = MenuItemSourceSdk
 		item.CreatedTime = now
 	}
 	return nil
 }
 
-// RegisterMenuItems replaces the menu items of one domain with the given list in a transaction,
-// and returns how many items are registered.
+// RegisterMenuItems replaces the menu items a business system registered for one domain with the given list in a
+// transaction, and returns how many items are registered. The codes added by hand are kept as they are: a registered
+// item with the same code is skipped.
 func RegisterMenuItems(reg *MenuItemRegistration) (int, error) {
 	err := checkMenuItemRegistration(reg)
 	if err != nil {
@@ -117,13 +128,31 @@ func RegisterMenuItems(reg *MenuItemRegistration) (int, error) {
 		return 0, err
 	}
 
-	_, err = session.Where("owner = ? and domain = ?", reg.Owner, reg.Domain).Delete(&MenuItem{})
+	manualItems := []*MenuItem{}
+	err = session.Where("owner = ? and domain = ? and source = ?", reg.Owner, reg.Domain, MenuItemSourceManual).Find(&manualItems)
 	if err != nil {
 		_ = session.Rollback()
 		return 0, err
 	}
-	if len(reg.Items) > 0 {
-		_, err = session.Insert(reg.Items)
+	manualCodes := map[string]bool{}
+	for _, item := range manualItems {
+		manualCodes[item.Code] = true
+	}
+
+	// the items registered before this column existed have no source, they were registered by business systems
+	_, err = session.Where("owner = ? and domain = ? and (source is null or source <> ?)", reg.Owner, reg.Domain, MenuItemSourceManual).Delete(&MenuItem{})
+	if err != nil {
+		_ = session.Rollback()
+		return 0, err
+	}
+	items := make([]*MenuItem, 0, len(reg.Items))
+	for _, item := range reg.Items {
+		if !manualCodes[item.Code] {
+			items = append(items, item)
+		}
+	}
+	if len(items) > 0 {
+		_, err = session.Insert(items)
 		if err != nil {
 			_ = session.Rollback()
 			return 0, err
@@ -134,5 +163,132 @@ func RegisterMenuItems(reg *MenuItemRegistration) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return len(reg.Items), nil
+	return len(items), nil
+}
+
+func getMenuItem(owner string, domain string, code string) (*MenuItem, error) {
+	item := MenuItem{Owner: owner, Domain: domain, Code: code}
+	existed, err := ormer.Engine.Get(&item)
+	if err != nil || !existed {
+		return nil, err
+	}
+	return &item, nil
+}
+
+// checkMenuItemParent rejects a parent that is not in the same domain, or that would make the item its own ancestor.
+func checkMenuItemParent(item *MenuItem) error {
+	if item.ParentCode == "" {
+		return nil
+	}
+	items, err := GetMenuItems(item.Owner, item.Domain)
+	if err != nil {
+		return err
+	}
+	return validateMenuItemParent(items, item)
+}
+
+func validateMenuItemParent(items []*MenuItem, item *MenuItem) error {
+	if item.ParentCode == "" {
+		return nil
+	}
+	if item.ParentCode == item.Code {
+		return fmt.Errorf("the menu code: %s is its own parent", item.Code)
+	}
+	parents := map[string]string{}
+	for _, other := range items {
+		parents[other.Code] = other.ParentCode
+	}
+	if _, ok := parents[item.ParentCode]; !ok {
+		return fmt.Errorf("the parent: %s of menu code: %s does not exist in the domain: %s", item.ParentCode, item.Code, item.Domain)
+	}
+	for code, depth := item.ParentCode, 0; code != "" && depth <= len(parents); code, depth = parents[code], depth+1 {
+		if code == item.Code {
+			return fmt.Errorf("the parent: %s is under the menu code: %s", item.ParentCode, item.Code)
+		}
+	}
+	return nil
+}
+
+// AddMenuItem adds a menu item by hand. A business system registering the same code later keeps this one.
+func AddMenuItem(item *MenuItem) (bool, error) {
+	if item.Owner == "" || item.Domain == "" || item.Code == "" {
+		return false, fmt.Errorf("the owner, domain and code should not be empty")
+	}
+	if item.Code == "*" {
+		return false, fmt.Errorf("the code \"*\" is reserved for all menus")
+	}
+	organization, err := getOrganization("admin", item.Owner)
+	if err != nil {
+		return false, err
+	}
+	if organization == nil {
+		return false, fmt.Errorf("the organization: %s is not found", item.Owner)
+	}
+	existing, err := getMenuItem(item.Owner, item.Domain, item.Code)
+	if err != nil {
+		return false, err
+	}
+	if existing != nil {
+		return false, fmt.Errorf("the menu code: %s already exists in the domain: %s", item.Code, item.Domain)
+	}
+	err = checkMenuItemParent(item)
+	if err != nil {
+		return false, err
+	}
+
+	item.Source = MenuItemSourceManual
+	item.CreatedTime = util.GetCurrentTime()
+	affected, err := ormer.Engine.Insert(item)
+	return affected != 0, err
+}
+
+// UpdateMenuItem updates the name, parent and order of a menu item added by hand. Of an item a business system
+// registered only the name can change, and the next registration sets it back to the name in the code.
+func UpdateMenuItem(item *MenuItem) (bool, error) {
+	existing, err := getMenuItem(item.Owner, item.Domain, item.Code)
+	if err != nil {
+		return false, err
+	}
+	if existing == nil {
+		return false, fmt.Errorf("the menu code: %s does not exist in the domain: %s", item.Code, item.Domain)
+	}
+
+	columns := []string{"name"}
+	if existing.Source == MenuItemSourceManual {
+		err = checkMenuItemParent(item)
+		if err != nil {
+			return false, err
+		}
+		columns = append(columns, "parent_code", "sort")
+	} else if item.ParentCode != existing.ParentCode || item.Sort != existing.Sort {
+		return false, fmt.Errorf("the menu code: %s is registered by a business system, only its name can be changed", item.Code)
+	}
+
+	affected, err := ormer.Engine.ID(core.PK{item.Owner, item.Domain, item.Code}).Cols(columns...).Update(item)
+	return affected != 0, err
+}
+
+// DeleteMenuItem deletes a menu item added by hand that has no children. The items a business system registered
+// are deleted when it no longer registers them.
+func DeleteMenuItem(item *MenuItem) (bool, error) {
+	existing, err := getMenuItem(item.Owner, item.Domain, item.Code)
+	if err != nil {
+		return false, err
+	}
+	if existing == nil {
+		return false, nil
+	}
+	if existing.Source != MenuItemSourceManual {
+		return false, fmt.Errorf("the menu code: %s is registered by a business system, it is deleted when the system no longer registers it", item.Code)
+	}
+	children, err := ormer.Engine.Where("owner = ? and domain = ? and parent_code = ?", item.Owner, item.Domain, item.Code).Count(&MenuItem{})
+	if err != nil {
+		return false, err
+	}
+	if children > 0 {
+		return false, fmt.Errorf("the menu code: %s has %d children, delete them first", item.Code, children)
+	}
+
+	affected, err := ormer.Engine.ID(core.PK{item.Owner, item.Domain, item.Code}).Delete(&MenuItem{})
+	return affected != 0, err
 }

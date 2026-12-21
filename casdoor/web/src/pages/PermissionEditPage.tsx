@@ -14,7 +14,7 @@ import {
   useGroupOptions,
   useOrganizationOptions,
   useRoleOptions,
-  useUserOptions,
+  useSharedUserOptions,
 } from "@/hooks/use-options";
 import * as AdapterBackend from "@/backend/AdapterBackend";
 import * as AgentBackend from "@/backend/AgentBackend";
@@ -48,7 +48,7 @@ export default function PermissionEditPage() {
   const {account} = useAccount();
   const abacMissing = useFeatureMissing("abac");
   const organizations = useOrganizationOptions();
-  const users = useUserOptions(organizationName);
+  const users = useSharedUserOptions(organizationName);
   const groups = useGroupOptions(organizationName);
   const roles = useRoleOptions(organizationName);
   const applications = useApplicationOptions(organizationName);

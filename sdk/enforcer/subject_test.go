@@ -142,3 +142,110 @@ func TestSubjectOrganizationMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginOrganizations(t *testing.T) {
+	// 账号共享：角色和权限在 zamloan-test，成员是登录组织 zamloan、hr 的用户；导出里带上登录组织（按申请顺序）
+	p := creditPolicies("v1", "zamloan/bob", "hr/carol", "hr/bob")
+	p.Owner = "zamloan-test"
+	p.LoginOrganizations = []string{"zamloan", "hr"}
+	for i, rule := range p.Policies {
+		p.Policies[i][0] = strings.Replace(rule[0], "role:zamloan/", "role:zamloan-test/", 1)
+	}
+	for i, rule := range p.GroupingPolicies {
+		for j := 0; j < 2; j++ {
+			p.GroupingPolicies[i][j] = strings.Replace(rule[j], "role:zamloan/", "role:zamloan-test/", 1)
+		}
+	}
+	// hr/bob 单独被拒绝，验证同名用户按顺序只取第一个组织（zamloan/bob），不合并
+	p.Policies = append(p.Policies, []string{"hr/bob", "credit", "/api/credit/order", "GET", "deny", "zamloan-test/perm-deny"})
+	e, _ := New(&fakeSource{policies: p}, Config{Domain: "credit"})
+	if err := e.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.LoginOrganizations(); strings.Join(got, ",") != "zamloan,hr" {
+		t.Fatalf("LoginOrganizations() = %v", got)
+	}
+
+	sub := func(name string) Subject { return Subject{Organization: "zamloan", Env: "test", Name: name} }
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"bob", true}, {"carol", true}, {"dave", false}} {
+		if ok, err := e.EnforceSubject(sub(c.name), "/api/credit/order", "GET"); err != nil || ok != c.want {
+			t.Errorf("%s = %v, %v; want %v", c.name, ok, err, c.want)
+		}
+	}
+	if ok, err := e.EnforceSubject(Subject{Organization: "zamloan", Env: "test", Name: "credit_auditor", Kind: KindRole}, "/api/credit/order", "GET"); err != nil || !ok {
+		t.Fatalf("role = %v, %v; want true", ok, err)
+	}
+	if d, err := e.DecideSubject(sub("carol"), "/api/credit/order", "GET"); err != nil || d != DecisionAllow {
+		t.Fatalf("DecideSubject carol = %v, %v; want allow", d, err)
+	}
+	// 原始 ID 判定不受影响：hr/bob 被拒绝
+	mustEnforce(t, e, "hr/bob", "/api/credit/order", "GET", false)
+	for _, s := range []Subject{
+		{Organization: "zamloan", Env: "pro", Name: "bob"},
+		{Organization: "zamloan", Name: "bob"},
+	} {
+		if ok, err := e.EnforceSubject(s, "/api/credit/order", "GET"); ok || !errors.Is(err, ErrOrganizationMismatch) {
+			t.Errorf("%+v: got %v, %v; want ErrOrganizationMismatch", s, ok, err)
+		}
+	}
+}
+
+func TestOwnAccountsIgnoreOtherOrganizations(t *testing.T) {
+	// 没有登录组织：只用本组织的用户，即使规则里有同名的其他组织用户也不查找
+	p := creditPolicies("v1", "zamloan/bob")
+	e, _ := New(&fakeSource{policies: p}, Config{Domain: "credit"})
+	if err := e.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.EnforceSubject(Subject{Organization: "zamloan", Name: "bob"}, "/api/credit/order", "GET"); err != nil || !ok {
+		t.Fatalf("own bob = %v, %v; want true", ok, err)
+	}
+	p2 := creditPolicies("v1", "hr/bob")
+	e2, _ := New(&fakeSource{policies: p2}, Config{Domain: "credit"})
+	if err := e2.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e2.EnforceSubject(Subject{Organization: "zamloan", Name: "bob"}, "/api/credit/order", "GET"); err != nil || ok {
+		t.Fatalf("hr/bob without login organizations = %v, %v; want false", ok, err)
+	}
+}
+
+func TestMixedUserOrganizations(t *testing.T) {
+	// 混用模式：本组织 zamloan-test 和登录组织 zamloan 的用户都可授权，按 userOrganizations 顺序查找（本组织在前）
+	p := creditPolicies("v1", "zamloan-test/alice", "zamloan/bob", "zamloan-test/carol", "zamloan/carol")
+	p.Owner = "zamloan-test"
+	p.LoginOrganizations = []string{"zamloan"}
+	p.LoginMode = "Mixed"
+	p.UserOrganizations = []string{"zamloan-test", "zamloan"}
+	for i, rule := range p.Policies {
+		p.Policies[i][0] = strings.Replace(rule[0], "role:zamloan/", "role:zamloan-test/", 1)
+	}
+	for i, rule := range p.GroupingPolicies {
+		for j := 0; j < 2; j++ {
+			p.GroupingPolicies[i][j] = strings.Replace(rule[j], "role:zamloan/", "role:zamloan-test/", 1)
+		}
+	}
+	// 同名 carol：本组织的被单独拒绝，验证本组织在前、不合并
+	p.Policies = append(p.Policies, []string{"zamloan-test/carol", "credit", "/api/credit/order", "GET", "deny", "zamloan-test/perm-deny"})
+	e, _ := New(&fakeSource{policies: p}, Config{Domain: "credit"})
+	if err := e.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.UserOrganizations(); strings.Join(got, ",") != "zamloan-test,zamloan" {
+		t.Fatalf("UserOrganizations() = %v", got)
+	}
+	sub := func(name string) Subject { return Subject{Organization: "zamloan", Env: "test", Name: name} }
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"alice", true}, {"bob", true}, {"carol", false}, {"dave", false}} {
+		if ok, err := e.EnforceSubject(sub(c.name), "/api/credit/order", "GET"); err != nil || ok != c.want {
+			t.Errorf("%s = %v, %v; want %v", c.name, ok, err, c.want)
+		}
+	}
+	// 完整 ID 判定可精确区分来源：zamloan/carol 允许
+	mustEnforce(t, e, "zamloan/carol", "/api/credit/order", "GET", true)
+}

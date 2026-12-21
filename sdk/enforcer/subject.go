@@ -61,6 +61,7 @@ func (s Subject) Owner() (string, error) {
 }
 
 // ID 校验并返回策略中的 ID：用户形如 zamloan-test/alice，角色形如 role:zamloan-test/credit_auditor。
+// 账号共享时用户在登录组织里，判定时由 Enforcer 按已加载的登录组织依次查找，见 EnforceSubject。
 func (s Subject) ID() (string, error) {
 	owner, err := s.Owner()
 	if err != nil {
@@ -79,17 +80,39 @@ func (s Subject) ID() (string, error) {
 	}
 }
 
-// subjectID 返回主体的 ID，并核对其组织与已加载策略的组织一致；策略未声明组织时不核对。
+// subjectID 返回主体在已加载规则中的 ID，并核对其组织（含环境）与已加载策略的组织一致；策略未声明组织时不核对。
+// 用户按 Casdoor 导出的 userOrganizations 依次查找，取第一个在规则中出现的，都没有时取第一个（判定结果为不允许）：
+// 混用模式（默认）本组织在前，再按申请顺序排登录组织；独占模式有共享时只查登录组织；没有共享时只查本组织。
+// 同名用户在不同组织是不同的人，不会合并权限；要精确区分来源，用 Enforce 直接传完整的用户 ID（中间件即如此）。
 func (e *Enforcer) subjectID(s Subject) (string, error) {
 	id, err := s.ID()
 	if err != nil {
 		return "", err
 	}
 	owner, _ := s.Owner()
-	if loaded := e.Organization(); loaded != "" && loaded != owner {
-		return "", fmt.Errorf("%w: subject %q, loaded %q", ErrOrganizationMismatch, owner, loaded)
+
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.owner != "" && e.owner != owner {
+		return "", fmt.Errorf("%w: subject %q, loaded %q", ErrOrganizationMismatch, owner, e.owner)
 	}
-	return id, nil
+	if s.Kind != KindUser {
+		return id, nil
+	}
+	orgs := e.userOrgs
+	if len(orgs) == 0 && len(e.logins) > 0 {
+		// 旧版 Casdoor 不导出 userOrganizations：有共享时只用登录组织
+		orgs = e.logins
+	}
+	if len(orgs) == 0 {
+		return id, nil
+	}
+	for _, org := range orgs {
+		if candidate := org + "/" + s.Name; e.subjects[candidate] {
+			return candidate, nil
+		}
+	}
+	return orgs[0] + "/" + s.Name, nil
 }
 
 func validatePart(field string, v string) error {
